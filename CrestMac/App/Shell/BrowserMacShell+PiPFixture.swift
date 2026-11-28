@@ -56,7 +56,7 @@ extension BrowserMacShell {
                 try await until(name + " opened Chromium video PiP") {
                     guard await isFloating() else {return false}
                     return NSApp.windows.contains {
-                        $0 is BrowserPictureInPictureWindow && $0.isVisible && $0.isOnActiveSpace
+                        $0 is BrowserPictureInPictureWindow && $0.isVisible && $0.isOnActiveSpace && $0.occlusionState.contains(.visible)
                     }
                 }
                 let observedMilliseconds = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
@@ -83,10 +83,10 @@ extension BrowserMacShell {
                 let work=screen.visibleFrame
                 let shift: CGFloat = resize ? (before.minX-work.minX>90 ? -64 : 48) : (before.midX>work.midX ? -84 : 84)
                 let dest=NSPoint(x:global.x+shift,y:global.y+(resize ? 0 : 16))
-                func warp(_ pos:NSPoint) -> Bool {
+                @MainActor func warp(_ pos:NSPoint) -> Bool {
                     CGWarpMouseCursorPosition(CGPoint(x:pos.x,y:main.frame.maxY-pos.y)) == .success
                 }
-                func event(_ type:NSEvent.EventType, _ pos:NSPoint) -> NSEvent? {
+                @MainActor func event(_ type:NSEvent.EventType, _ pos:NSPoint) -> NSEvent? {
                     NSEvent.mouseEvent(with:type, location:panel.convertPoint(fromScreen:pos), modifierFlags:[],
                         timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
                         context:nil,eventNumber:0,clickCount:1,pressure:1)
