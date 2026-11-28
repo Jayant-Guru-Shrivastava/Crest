@@ -1,0 +1,23 @@
+name: Check stock macOS disk space for Chromium
+on:
+  push:
+    branches: [test/pip-cloud-capacity]
+permissions: {}
+jobs:
+  capacity:
+    strategy:
+      matrix:
+        image: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 5
+    steps:
+      - name: Inspect the ephemeral build volume
+        run: |
+          python3 - <<'PY'
+          import os, platform, shutil
+          t,u,f=shutil.disk_usage(os.environ['RUNNER_TEMP'])
+          print(f'CAPACITY total={t/2**30:.1f} GiB free={f/2**30:.1f} GiB arch={platform.machine()}')
+          PY
+          xcode-select -p
+          ls -d /Applications/Xcode*.app
+          df -h "$RUNNER_TEMP"
