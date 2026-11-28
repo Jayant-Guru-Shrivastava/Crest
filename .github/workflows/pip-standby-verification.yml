@@ -1,0 +1,145 @@
+name: Verify and deliver the tested preview from the resumed native build
+on:
+  push:
+    branches: [test/pip-standby-verification]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  first-wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 325
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      ready: ${{ steps.watch.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 310
+  second-wait:
+    needs: first-wait
+    if: needs.first-wait.outputs.ready != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
+  preview:
+    needs: [first-wait, second-wait]
+    if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.result == 'success')
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOST_RUN: '46122062942'
+      ENGINE_RUN: '46109254292'
+      PRIMARY_ACCEPTANCE_RUN: ''
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the tested production app and its dedicated test copy
+        run: |
+          set -eu
+          f="$RUNNER_TEMP/pip"
+          mkdir -p "$f/download" "$f/engine" "$f/driver" "$f/production"
+          gh run download "$HOST_RUN" -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$f/download"
+          ditto -x -k "$f/download/pip-products.zip" "$f"
+          gh run download "$ENGINE_RUN" -R "$GITHUB_REPOSITORY" -n crest-pip-engine-arm64 -D "$f/engine"
+          ditto -x -k "$f/engine/crest-pip-arm64.zip" "$f/engine"
+          ln -s "$f/engine" "$f/production/engine"
+          ln -s "$f/pip-products" "$f/production/pip-products"
+          python3 SpaceFixture/package.py "$f/production"
+          gh run download 46122098406 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
+          cp "$f/driver/CrestChromiumUI" "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
+          chmod +x "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
+          python3 SpaceFixture/package.py "$f"
+      - name: Verify automatic PiP with both a muted video track and an encoded audio track
+        env:
+          CREST_ISOLATED_SESSION: '1'
+          CREST_USE_IN_MEMORY_CREDENTIALS: '1'
+          CREST_ISOLATED_PERSISTENCE_ID: 'pip-native-desktop-check'
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          export CREST_PIP_ACCEPTANCE_DIR="$fixture"
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/Companion.swift -o "$fixture/companion"
+          for name in Other Fullscreen; do
+            app="$fixture/$name.app/Contents"
+            mkdir -p "$app/MacOS"
+            cp "$fixture/companion" "$app/MacOS/probe"
+            plutil -create xml1 "$app/Info.plist"
+            plutil -insert CFBundleIdentifier -string "local.crest.fixture.$name" "$app/Info.plist"
+            plutil -insert CFBundleName -string "$name" "$app/Info.plist"
+            plutil -insert CFBundleExecutable -string probe "$app/Info.plist"
+            plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+            codesign --force --sign - "$fixture/$name.app"
+          done
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          ffmpeg -nostdin -loglevel error -f lavfi -i 'testsrc2=size=480x270:rate=12' -f lavfi -i anullsrc=r=48000:cl=stereo -t 75 -map 0:v -map 1:a -c:v libx264 -crf 30 -pix_fmt yuv420p -g 12 -c:a aac -b:a 64k -movflags +faststart "$fixture/clip.mp4"
+          test "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$fixture/clip.mp4")" = aac
+          cp SpaceFixture/server.mjs "$fixture/server.mjs"
+          node "$fixture/server.mjs" > "$fixture/server.log" 2>&1 &
+          for i in {1..20}; do test -s "$fixture/port" && break; sleep 1; done
+          python3 - "$fixture" <<'PY'
+          import os,pathlib,subprocess,sys
+          p=pathlib.Path(sys.argv[1])
+          with (p/'browser.log').open('w') as stream:
+            try:
+              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+              code=result.returncode
+            except subprocess.TimeoutExpired: code=124
+          trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
+          print(trace)
+          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
+          events=p/'events.jsonl'
+          if events.exists():
+            import json
+            media=[json.loads(line) for line in events.read_text().splitlines()]
+            keep={'playing','pause','visibility','enterpictureinpicture','leavepictureinpicture','seeked'}
+            for item in [m for m in media if m.get('event') in keep][-60:]:
+                print('MEDIA',item.get('at'),item['event'],'t=',round(item['time'],2),'paused=',item['paused'],'visible=',item['visible'],'pip=',item['pip'])
+          if 'DONE failures=' not in trace:
+            print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
+          if os.environ.get('ENGINE_RUN'):sys.exit(code)
+          PY
+      - name: Verify a Chromium video that has no audio track
+        run: python3 SpaceFixture/check_silent_desktops.py "$RUNNER_TEMP/pip"
+      - name: Repeat desktop departures with an MSE-backed Chromium player
+        run: python3 SpaceFixture/check_stream_desktops.py "$RUNNER_TEMP/pip"
+      - name: Assemble the verified user preview
+        id: delivery
+        run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
+      - name: Test the ordinary first launch of the clean standalone app
+        run: |
+          set -eu
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/SmokeLauncher.swift -o "$RUNNER_TEMP/test-clean-launch"
+          "$RUNNER_TEMP/test-clean-launch" "$RUNNER_TEMP/pip/Crest PiP Experiment.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/pip/Crest PiP Experiment.app"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.delivery.outputs.upload_zip == 'true'
+        with:
+          name: verified-crest-pip-apple-silicon
+          path: ${{ runner.temp }}/pip/Crest-PiP-Experiment-Apple-Silicon.zip
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pip-desktop-test-evidence
+          path: |
+            ${{ runner.temp }}/pip/trace.txt
+            ${{ runner.temp }}/pip/events.jsonl
+            ${{ runner.temp }}/pip/floating-player.png
+            ${{ runner.temp }}/pip/silent/trace.txt
+            ${{ runner.temp }}/pip/streaming/trace.txt
+            ${{ runner.temp }}/pip/streaming/events.jsonl
+            ${{ runner.temp }}/pip/streaming/frames/pixels.json
+            ${{ runner.temp }}/pip/streaming/frames/frame-*.png
+          retention-days: 1
+          if-no-files-found: ignore
