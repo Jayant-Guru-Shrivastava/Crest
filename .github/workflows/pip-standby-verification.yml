@@ -13,6 +13,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       ready: ${{ steps.watch.outputs.ready }}
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -27,6 +28,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       ready: ${{ steps.watch.outputs.ready }}
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -39,10 +41,13 @@ jobs:
     timeout-minutes: 345
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
-      - run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
   preview:
     needs: [first-wait, second-wait, third-wait]
     if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.outputs.ready == 'true' || needs.third-wait.result == 'success')
@@ -51,7 +56,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       HOST_RUN: '46122062942'
-      ENGINE_RUN: '46125182837'
+      ENGINE_RUN: ${{ needs.first-wait.outputs.engine || needs.second-wait.outputs.engine || needs.third-wait.outputs.engine }}
       PRIMARY_ACCEPTANCE_RUN: ''
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -60,6 +65,7 @@ jobs:
       - name: Prepare the tested production app and its dedicated test copy
         run: |
           set -eu
+          echo "Using verified Chromium engine $ENGINE_RUN"
           f="$RUNNER_TEMP/pip"
           mkdir -p "$f/download" "$f/engine" "$f/driver" "$f/production"
           gh run download "$HOST_RUN" -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$f/download"
