@@ -178,7 +178,7 @@ Automatic entry requires all of the following:
 - Native video controls, or a nearby custom control surface with multiple
   buttons and a timeline/slider. A muted or autoplaying preview can qualify
   without a timeline when two controls explicitly target the video through
-  `aria-controls`, or separate controls identify pause and audio actions.
+  `aria-controls`, or separate controls identify playback and audio actions.
   Other players without a timeline can qualify after trusted
   interaction with multiple identifiable playback controls.
 
