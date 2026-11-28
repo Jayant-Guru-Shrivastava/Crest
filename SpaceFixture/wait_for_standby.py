@@ -1,5 +1,6 @@
 """Locate the verified Mac Chromium artifact, preserving its actual build ID across runner time limits."""
 from datetime import datetime, timezone
+from urllib.parse import quote
 import json
 import os
 import subprocess
@@ -8,8 +9,10 @@ import time
 
 repo = os.environ["GITHUB_REPOSITORY"]
 gh = os.environ.get("PIP_GH_BIN", "gh")
-branch = "test/pip-resumable-native"
-workflow = ".github/workflows/pip-resumable-native.yml"
+workflows = {
+    "test/pip-resumable-native": ".github/workflows/pip-resumable-native.yml",
+    "test/pip-module-cache-native": ".github/workflows/pip-module-native.yml",
+}
 
 def api(path):
     try:
@@ -46,34 +49,47 @@ def matching_sources(revision):
             raise SystemExit("The compiled Chromium inputs differ at " + path)
 
 until = time.monotonic() + int(sys.argv[1]) * 60
-previous = None
+previous = {}
 while time.monotonic() < until:
-    found = api("/actions/runs?branch=test%2Fpip-resumable-native&event=push&per_page=5")
-    runs = [] if not found else [r for r in found["workflow_runs"] if r["path"] == workflow and r["head_branch"] == branch]
-    if runs:
-        selected = runs[0]
-        native = "/actions/runs/" + str(selected["id"])
-        jobs = api(native + "/jobs")
-        assets = api(native + "/artifacts")
-        if jobs and assets:
-            summary = (selected["id"], [(j["name"], j["status"], j["conclusion"]) for j in jobs["jobs"]])
-            if summary != previous:
-                print(summary, flush=True)
-                previous = summary
-            if any(compiled(j) for j in jobs["jobs"]) and any(
-                a["name"] == "crest-pip-engine-arm64" and not a["expired"] for a in assets["artifacts"]
+    latest = []
+    for branch, workflow in workflows.items():
+        found = api("/actions/runs?branch=" + quote(branch, safe="") + "&event=push&per_page=5")
+        runs = [] if not found else [
+            run for run in found["workflow_runs"]
+            if run["path"] == workflow and run["head_branch"] == branch
+        ]
+        if not runs:
+            continue
+        latest.append(runs[0])
+        for selected in [runs[0], *[run for run in runs[1:] if run["conclusion"] == "success"]]:
+            run_id = selected["id"]
+            native = "/actions/runs/" + str(run_id)
+            jobs = api(native + "/jobs")
+            if not jobs:
+                continue
+            summary = [(job["name"], job["status"], job["conclusion"]) for job in jobs["jobs"]]
+            if summary != previous.get(run_id):
+                print(run_id, summary, flush=True)
+                previous[run_id] = summary
+            if not any(compiled(job) for job in jobs["jobs"]):
+                continue
+            assets = api(native + "/artifacts")
+            if not assets or not any(
+                a["name"] == "crest-pip-engine-arm64" and not a["expired"]
+                for a in assets["artifacts"]
             ):
-                try:
-                    matching_sources(selected["head_sha"])
-                except (KeyError,TypeError,subprocess.SubprocessError):
-                    time.sleep(30);continue
-                print("Verified Chromium engine run", selected["id"], flush=True)
-                record(selected["id"])
-                raise SystemExit(0)
-            if selected["status"] == "completed":
-                updated = datetime.fromisoformat(selected["updated_at"].replace("Z","+00:00"))
-                if (datetime.now(timezone.utc) - updated).total_seconds() > 20 * 60:
-                    raise SystemExit("The most recent native build finished without a verified engine artifact.")
+                continue
+            try:
+                matching_sources(selected["head_sha"])
+            except (KeyError, TypeError, subprocess.SubprocessError):
+                continue
+            print("Verified Chromium engine run", run_id, flush=True)
+            record(run_id)
+            raise SystemExit(0)
+    if len(latest) == len(workflows) and all(run["status"] == "completed" for run in latest):
+        newest = max(datetime.fromisoformat(run["updated_at"].replace("Z", "+00:00")) for run in latest)
+        if (datetime.now(timezone.utc) - newest).total_seconds() > 20 * 60:
+            raise SystemExit("Both native Chromium build workflows finished without a verified artifact.")
     time.sleep(50)
 record()
 if "--final" in sys.argv:
