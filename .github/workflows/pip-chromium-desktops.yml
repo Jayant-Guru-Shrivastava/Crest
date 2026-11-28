@@ -16,7 +16,7 @@ jobs:
         run: |
           python3 -u - <<'PYTHON'
           import json,os,subprocess,time
-          ids={'46097090013':'Chromium engine','46108197865':'pinch-enabled production host'}
+          ids={'46097090013':'Chromium engine','46122062942':'pinch-enabled production host'}
           previous={}
           while ids:
               for run_id in list(ids):
@@ -28,13 +28,21 @@ jobs:
                       if r['conclusion']!='success':raise SystemExit(ids[run_id]+' ended '+str(r['conclusion']))
                       del ids[run_id]
               if ids:time.sleep(50)
+          # The instrumented binary is published before the separate
+          # existing-Space tests. Reuse precisely that Xcode build here.
+          while True:
+              p=subprocess.run(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/46122098406/artifacts'],capture_output=True,text=True)
+              if p.returncode==0 and any(a['name']=='display-test-executable' and not a['expired'] for a in json.loads(p.stdout)['artifacts']):break
+              p=subprocess.run(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/46122098406'],capture_output=True,text=True)
+              if p.returncode==0 and json.loads(p.stdout)['status']=='completed':raise SystemExit('The native test host did not produce its executable')
+              time.sleep(40)
           PYTHON
   browser:
     needs: wait-for-inputs
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      HOST_RUN: '46108197865'
+      HOST_RUN: '46122062942'
       ENGINE_RUN: '46097090013'
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -59,21 +67,17 @@ jobs:
             gh run download "$ENGINE_RUN" -R "$GITHUB_REPOSITORY" -n crest-pip-engine-arm64 -D "$fixture/engine"
             ditto -x -k "$fixture/engine/crest-pip-arm64.zip" "$fixture/engine"
           fi
-      - name: Build the test host with Crest’s normal controls and engines
+      - name: Assemble the final production app and the matching native test host
         run: |
           set -eu
           fixture="$RUNNER_TEMP/pip"
-          command -v xcodegen >/dev/null || brew install xcodegen
-          xcodegen generate
-          xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \
-            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
-            CREST_CORE_LIBRARY_DIR="$fixture/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -B2 -A2 'error:' "$RUNNER_TEMP/build.log" | tail -75; exit 1; }
-          mkdir -p "$fixture/production"
+          mkdir -p "$fixture/production" "$fixture/driver"
           ln -s "$fixture/engine" "$fixture/production/engine"
           ln -s "$fixture/pip-products" "$fixture/production/pip-products"
           python3 SpaceFixture/package.py "$fixture/production"
-          ditto "$RUNNER_TEMP/derived/Build/Products/Release/CrestChromiumUI.framework" "$fixture/pip-products/CrestChromiumUI.framework"
+          gh run download 46122098406 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$fixture/driver"
+          cp "$fixture/driver/CrestChromiumUI" "$fixture/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
+          chmod +x "$fixture/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           python3 SpaceFixture/package.py "$fixture"
       - name: Play a muted preview, switch tabs, switch apps, and leave the desktop
         env:
@@ -123,16 +127,6 @@ jobs:
             print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
           if os.environ.get('ENGINE_RUN'):sys.exit(code)
           PY
-      - name: Assemble the verified user preview
-        id: delivery
-        run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: steps.delivery.outputs.upload_zip == 'true'
-        with:
-          name: verified-crest-pip-apple-silicon
-          path: ${{ runner.temp }}/pip/Crest-PiP-Experiment-Apple-Silicon.zip
-          retention-days: 1
-          compression-level: 0
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
