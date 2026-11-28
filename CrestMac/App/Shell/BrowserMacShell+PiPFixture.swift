@@ -3,6 +3,18 @@ import AppKit
 extension BrowserMacShell {
     enum FixtureFailure: Error { case missingWindow, missingPage, timeout(String) }
 
+    private final class FixturePinch: NSEvent {
+        let amount: CGFloat
+        let gesturePhase: NSEvent.Phase
+        init(_ amount: CGFloat, _ phase: NSEvent.Phase) {
+            self.amount=amount;gesturePhase=phase;super.init()
+        }
+        required init?(coder: NSCoder) { nil }
+        override var type: NSEvent.EventType { .magnify }
+        override var phase: NSEvent.Phase { gesturePhase }
+        override var magnification: CGFloat { amount }
+    }
+
     @MainActor func runPiPFixture(in root: URL) async {
         let traceFile = root.appendingPathComponent("trace.txt")
         var trace: [String] = []
@@ -72,6 +84,28 @@ extension BrowserMacShell {
                     abs(sought.position - 17) < 1, await flag("document.querySelector('#decoy').currentTime === 0")
                 else { throw FixtureFailure.missingPage }
                 log(name + " sought the floating video without moving the other element")
+            }
+            @MainActor func verifyPinch(_ name: String) async throws {
+                guard let panel = NSApp.windows.compactMap({ $0 as? BrowserPictureInPictureWindow }).first(where: { $0.isVisible }) else { throw FixtureFailure.missingWindow }
+                let width=panel.videoContainer.bounds.width
+                let ratio=width/panel.videoContainer.bounds.height
+                let wasActive=NSApp.isActive
+                panel.sendEvent(FixturePinch(0,.began))
+                panel.sendEvent(FixturePinch(0.2,.changed))
+                panel.sendEvent(FixturePinch(0.1,.changed))
+                let grown=panel.videoContainer.bounds.size
+                panel.sendEvent(FixturePinch(-0.3,.changed))
+                panel.sendEvent(FixturePinch(0,.ended))
+                let shrunk=panel.videoContainer.bounds.size
+                guard abs(grown.width-width*1.32)<1.1, shrunk.width<width, abs(shrunk.width/shrunk.height-ratio)<0.03,
+                    NSApp.isActive==wasActive, await isFloating(), await isPlaying()
+                else {throw FixtureFailure.timeout("trackpad magnification and playback on "+name)}
+                log(name+" accepted outward and inward AppKit pinch events without interrupting the video or stealing focus")
+                if name=="desktop" && !FileManager.default.fileExists(atPath:root.appendingPathComponent("floating-player.png").path) {
+                    let shot=Process();shot.executableURL=URL(fileURLWithPath:"/usr/sbin/screencapture")
+                    shot.arguments=["-x","-o","-l"+String(panel.windowNumber),root.appendingPathComponent("floating-player.png").path]
+                    try? shot.run()
+                }
             }
             @MainActor func checkPanelGesture(resize: Bool) async throws {
                 guard let panel=NSApp.windows.compactMap({ $0 as? BrowserPictureInPictureWindow }).first(where: { $0.isVisible }),
@@ -146,6 +180,7 @@ extension BrowserMacShell {
                     if mode == "tab", !checkedEdge { try await checkPanelGesture(resize:true); checkedEdge=true }
                     if mode == "app", !checkedBackgroundDrag { try await checkPanelGesture(resize:false); checkedBackgroundDrag=true }
                     if mode != "tab" {
+                        try await verifyPinch(mode)
                         guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
                         log("The destination app stayed in front; the source tab stayed selected")
                     }

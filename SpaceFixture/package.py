@@ -13,7 +13,7 @@ app=work/'Crest PiP Browser.app'
 if app.exists(): raise SystemExit('Test bundle already exists')
 run('cp','-cR',src,app)
 contents=app/'Contents'; fws=contents/'Frameworks'; resources=contents/'Resources'
-identity='local.crest.pip-experiment.browser'
+identity='local.crest.pip-experiment.browser' if work.name=='production' else 'local.crest.pip-experiment.validation'
 name='Crest PiP Experiment'
 for item in ('CrestChromiumUI.framework','Sparkle.framework'):
     run('ditto',products/item,fws/item)
@@ -30,6 +30,10 @@ assert not (resources/'Crest-Native-Host').exists()
 assert not (products/'CrestChromiumUI.framework/Resources/Crest-Native-Host').exists()
 original=plistlib.loads((contents/'Info.plist').read_bytes())
 old=original['CFBundleIdentifier']
+ui_info=plistlib.loads((products/'CrestChromiumUI.framework/Resources/Info.plist').read_bytes())
+original['CrestChromiumEngineVersion']=original['CFBundleShortVersionString']
+original['CFBundleShortVersionString']=ui_info['CFBundleShortVersionString']
+original['CFBundleVersion']=ui_info['CFBundleVersion']
 original.update(CFBundleIdentifier=identity,CFBundleName=name,CFBundleDisplayName=name,CFBundleIconFile='Crest',CFBundleIconName='Crest',CrestAppIconPreferenceDomain=identity,NSDockTilePlugIn='CrestDockTilePlugin.docktileplugin')
 for key in ('CFBundleURLTypes','CFBundleDocumentTypes','NSAppleScriptEnabled','OSAScriptingDefinition','SUFeedURL','CrestCloudKitContainerIdentifier'):
     original.pop(key,None)

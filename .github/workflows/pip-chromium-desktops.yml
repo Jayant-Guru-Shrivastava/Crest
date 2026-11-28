@@ -6,12 +6,36 @@ permissions:
   actions: read
   contents: read
 jobs:
+  wait-for-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Wait for the native Chromium engine and the trackpad-enabled UI
+        run: |
+          python3 -u - <<'PYTHON'
+          import json,os,subprocess,time
+          ids={'46097090013':'Chromium engine','46106037674':'pinch-enabled production host'}
+          previous={}
+          while ids:
+              for run_id in list(ids):
+                  p=subprocess.run(['gh','api',f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{run_id}'],capture_output=True,text=True)
+                  if p.returncode:continue
+                  r=json.loads(p.stdout);state=(r['status'],r['conclusion'])
+                  if state!=previous.get(run_id):print(ids[run_id],run_id,*state,flush=True);previous[run_id]=state
+                  if r['status']=='completed':
+                      if r['conclusion']!='success':raise SystemExit(ids[run_id]+' ended '+str(r['conclusion']))
+                      del ids[run_id]
+              if ids:time.sleep(50)
+          PYTHON
   browser:
+    needs: wait-for-inputs
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      HOST_RUN: '46095157290'
-      ENGINE_RUN: ''
+      HOST_RUN: '46106037674'
+      ENGINE_RUN: '46097090013'
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -45,6 +69,10 @@ jobs:
             -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
             CREST_CORE_LIBRARY_DIR="$fixture/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
             > "$RUNNER_TEMP/build.log" 2>&1 || { grep -B2 -A2 'error:' "$RUNNER_TEMP/build.log" | tail -75; exit 1; }
+          mkdir -p "$fixture/production"
+          ln -s "$fixture/engine" "$fixture/production/engine"
+          ln -s "$fixture/pip-products" "$fixture/production/pip-products"
+          python3 SpaceFixture/package.py "$fixture/production"
           ditto "$RUNNER_TEMP/derived/Build/Products/Release/CrestChromiumUI.framework" "$fixture/pip-products/CrestChromiumUI.framework"
           python3 SpaceFixture/package.py "$fixture"
       - name: Play a muted preview, switch tabs, switch apps, and leave the desktop
@@ -78,7 +106,7 @@ jobs:
           p=pathlib.Path(sys.argv[1])
           with (p/'browser.log').open('w') as stream:
             try:
-              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=210)
+              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=300)
               code=result.returncode
             except subprocess.TimeoutExpired: code=124
           trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
@@ -95,3 +123,23 @@ jobs:
             print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
           if os.environ.get('ENGINE_RUN'):sys.exit(code)
           PY
+      - name: Assemble the verified user preview
+        id: delivery
+        run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.delivery.outputs.upload_zip == 'true'
+        with:
+          name: verified-crest-pip-apple-silicon
+          path: ${{ runner.temp }}/pip/Crest-PiP-Experiment-Apple-Silicon.zip
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pip-desktop-test-evidence
+          path: |
+            ${{ runner.temp }}/pip/trace.txt
+            ${{ runner.temp }}/pip/events.jsonl
+            ${{ runner.temp }}/pip/floating-player.png
+          retention-days: 1
+          if-no-files-found: ignore
