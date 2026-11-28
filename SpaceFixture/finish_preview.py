@@ -22,6 +22,15 @@ run('ditto','-c','-k','--keepParent',out,z)
 run('shasum','-a','256',z)
 artifacts=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/artifacts?per_page=100'],text=True))
 used=sum(x['size_in_bytes'] for x in artifacts['artifacts'] if not x['expired'])
-upload=used+z.stat().st_size<475_000_000
+# A qualified public preview is the user-facing deliverable. Reuse an
+# existing full ZIP when the primary acceptance run already published one.
+primary=os.environ.get('PRIMARY_ACCEPTANCE_RUN','')
+existing=[]
+if primary:
+    existing=json.loads(subprocess.check_output(['gh','api','repos/'+os.environ['GITHUB_REPOSITORY']+'/actions/runs/'+primary+'/artifacts'],text=True))['artifacts']
+already=any(a['name']=='verified-crest-pip-apple-silicon' and not a['expired'] for a in existing)
+visibility=subprocess.check_output(['gh','repo','view',os.environ['GITHUB_REPOSITORY'],'--json','visibility','--jq','.visibility'],text=True).strip()
+upload=not already and (used+z.stat().st_size<475_000_000 or (visibility=='PUBLIC' and z.stat().st_size<475_000_000))
+if already:print('The existing complete preview can be downloaded from run',primary)
 with open(os.environ['GITHUB_OUTPUT'],'a') as f:f.write('upload_zip='+str(upload).lower()+'\n')
 print('Verified standalone app bytes:',z.stat().st_size,'existing fork artifact bytes:',used,'upload complete ZIP:',upload)
