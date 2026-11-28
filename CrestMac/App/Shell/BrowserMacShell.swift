@@ -112,7 +112,12 @@ final class BrowserMacShell {
         BrowserMacAppearance.shared.start()
         BrowserMacDockTile.shared.start(following: application.browser.core)
         let background = application.launchesInBackground
-        windows.openLaunchWindows(activation: background ? .background : .key)
+        let testFolder = BrowserLaunchEnvironment.current.requiresIsolation ? ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] : nil
+        if testFolder != nil {
+            windows.open(.normal(sourceWindowID: nil), activation: .key)
+        } else {
+            windows.openLaunchWindows(activation: background ? .background : .key)
+        }
         menuBar.install()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             let window = NSApp.keyWindow
@@ -139,6 +144,9 @@ final class BrowserMacShell {
         Task { await application.cloudSync.start() }
         if !background { NSApp.activate(ignoringOtherApps: true) }
         openPending()
+        if let testFolder {
+            Task { @MainActor in await self.runPiPFixture(in: URL(fileURLWithPath: testFolder)) }
+        }
     }
 
     private func openPending() {
