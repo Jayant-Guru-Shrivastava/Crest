@@ -55,7 +55,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      HOST_RUN: '46122062942'
+      HOST_RUN: '46127362017'
       ENGINE_RUN: ${{ needs.first-wait.outputs.engine || needs.second-wait.outputs.engine || needs.third-wait.outputs.engine }}
       PRIMARY_ACCEPTANCE_RUN: ''
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -65,6 +65,9 @@ jobs:
       - name: Prepare the tested production app and its dedicated test copy
         run: |
           set -eu
+          for test_run in 46127371930 46127407398; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$test_run" --jq .conclusion)" = success
+          done
           echo "Using verified Chromium engine $ENGINE_RUN"
           f="$RUNNER_TEMP/pip"
           mkdir -p "$f/download" "$f/engine" "$f/driver" "$f/production"
@@ -75,7 +78,7 @@ jobs:
           ln -s "$f/engine" "$f/production/engine"
           ln -s "$f/pip-products" "$f/production/pip-products"
           python3 SpaceFixture/package.py "$f/production"
-          gh run download 46122098406 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
+          gh run download 46127398553 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
           cp "$f/driver/CrestChromiumUI" "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           chmod +x "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           python3 SpaceFixture/package.py "$f"
