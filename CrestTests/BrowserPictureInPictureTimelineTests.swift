@@ -82,6 +82,30 @@ struct BrowserPictureInPictureTimelineTests {
         #expect(snapshots == [true, true, false, false, false])
     }
 
+    @Test("A muted trailer can show Play and Unmute while its preview is already running")
+    func distinguishesPreviewTransportFromBackgroundDecoration() async throws {
+        let view = previewWebView()
+        let states = try #require(
+            try await view.callAsyncJavaScript(
+                """
+                \(BrowserMediaPlayerPolicyScript.source)
+                document.body.innerHTML = '<main><video muted style="width:400px;height:240px"></video>'
+                  + '<button aria-label="Play"></button><button aria-label="Unmute"></button></main>';
+                const v = document.querySelector('video');
+                const [play, audio] = document.querySelectorAll('button');
+                const preview = () => hasPlayerControls(v, false, true);
+                const playAndUnmute = preview(), normalSession = hasPlayerControls(v);
+                play.setAttribute('aria-label', 'Replay trailer');
+                audio.setAttribute('aria-label', 'Turn sound on');
+                const replay = preview();
+                play.setAttribute('aria-label', 'More information');
+                const missingTransport = preview();
+                audio.remove(); play.setAttribute('aria-label', 'Play or unmute background animation');
+                return [playAndUnmute, normalSession, replay, missingTransport, preview()];
+                """, arguments: [:], in: nil, contentWorld: .defaultClient) as? [Bool])
+        #expect(states == [true, false, true, false, false])
+    }
+
     @Test("A delayed seek cannot move the next floating video")
     func seekStaysWithItsPresentation() async throws {
         let configuration = WKWebViewConfiguration()
