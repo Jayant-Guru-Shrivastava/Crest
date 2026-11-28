@@ -10,6 +10,9 @@ enum BrowserPictureInPictureScript {
           const documentID = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
           const ids = new WeakMap();
           const interacted = new WeakSet();
+          const playingWhileVisible = new WeakMap();
+          const departureGraceMilliseconds = 1800;
+          let hiddenAt = -Infinity;
           const knownVideos = new Set();
           const knownFrames = new Set();
           const interestedFrames = new Set();
@@ -29,9 +32,14 @@ enum BrowserPictureInPictureScript {
           const idFor = video => {
             if (!ids.has(video)) {
               ids.set(video, String(++nextID));
+              const changed = event => {
+                if ((event.type === 'pause' && !document.hidden) || event.type === 'ended' || event.type === 'emptied')
+                  playingWhileVisible.delete(video);
+                schedule();
+              };
               for (const type of ['playing', 'pause', 'ended', 'emptied', 'loadedmetadata', 'resize',
                                   'enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
-                video.addEventListener(type, schedule);
+                video.addEventListener(type, changed);
               }
               video.addEventListener('leavepictureinpicture', () => {
                 if (automatic?.video === video) automatic = null;
@@ -46,7 +54,14 @@ enum BrowserPictureInPictureScript {
           };
           const videos = () => connected(knownVideos);
           \#(BrowserMediaPlayerPolicyScript.source)
-          const potentiallyPlayable = video => !video.paused && !video.ended && video.readyState >= 2
+          const mediaOf = video => video.srcObject || video.currentSrc;
+          // WebKit can pause muted autoplay as the source Space disappears,
+          // before AppKit finishes the switch. Remember only the exact media
+          // that qualified while visible, for the duration of that transition.
+          const pausedOnDeparture = video => document.hidden && video.paused && (video.muted || video.autoplay)
+            && performance.now() - hiddenAt < departureGraceMilliseconds
+            && !!mediaOf(video) && playingWhileVisible.get(video) === mediaOf(video);
+          const potentiallyPlayable = video => (!video.paused || pausedOnDeparture(video)) && !video.ended && video.readyState >= 2
             && video.videoWidth > 0 && video.videoHeight > 0
             && !video.disablePictureInPicture && !video.controlsList?.contains('nopictureinpicture');
           const hasInterest = () => videos().some(video => potentiallyPlayable(video) || isActive(video))
@@ -61,13 +76,20 @@ enum BrowserPictureInPictureScript {
             const videoID = idFor(video);
             // Layout reads can synchronously flush an otherwise unrelated page
             // mutation. A paused, unloaded or disallowed player needs none.
-            if (!parentAllows || !potentiallyPlayable(video)) return { videoID, eligible: false, score: 0 };
+            if (!parentAllows || !potentiallyPlayable(video)) {
+              if (!document.hidden) playingWhileVisible.delete(video);
+              return { videoID, eligible: false, score: 0 };
+            }
             const bounds = video.getBoundingClientRect();
             const inViewport = bounds.bottom > 0 && bounds.right > 0
               && bounds.top < innerHeight && bounds.left < innerWidth;
             const eligible = bounds.width >= 160 && bounds.height >= 90 && inViewport
               && video.webkitSupportsPresentationMode?.('picture-in-picture') === true
               && !isDecorative(video) && hasPlayerControls(video, interacted.has(video), video.autoplay || video.muted);
+            if (!document.hidden) {
+              if (eligible) playingWhileVisible.set(video, mediaOf(video));
+              else playingWhileVisible.delete(video);
+            }
             return { videoID, eligible,
               score: bounds.width * bounds.height + (interacted.has(video) ? 100000000 : 0) };
           };
@@ -80,8 +102,8 @@ enum BrowserPictureInPictureScript {
             let best = candidates[0];
             for (const other of candidates.slice(1)) {
               const video = best.video, copy = other.video;
-              const media = video.srcObject || video.currentSrc;
-              if (!media || media !== (copy.srcObject || copy.currentSrc)
+              const media = mediaOf(video);
+              if (!media || media !== mediaOf(copy)
                   || video.getRootNode() !== copy.getRootNode()) continue;
               const a = video.getBoundingClientRect(), b = copy.getBoundingClientRect();
               const left = Math.max(a.left, b.left, 0), right = Math.min(a.right, b.right, innerWidth);
@@ -165,6 +187,7 @@ enum BrowserPictureInPictureScript {
             if (expectedDocumentID !== documentID || document.pictureInPictureElement) return false;
             const video = videos().find(video => idFor(video) === videoID);
             if (!video || !candidate(video).eligible) return false;
+            const resumeMedia = pausedOnDeparture(video) ? mediaOf(video) : null;
             const request = { requestID, video, cancelled: false };
             automatic = request;
             try {
@@ -173,6 +196,8 @@ enum BrowserPictureInPictureScript {
                   video.webkitSetPresentationMode('inline');
                   return;
                 }
+                if (resumeMedia && resumeMedia === mediaOf(video) && video.paused && isActive(video))
+                  video.play().catch(() => {});
                 send({ kind: 'request', requestID, succeeded: true });
                 publish();
               }, () => send({ kind: 'request', requestID, succeeded: false }));
@@ -203,7 +228,12 @@ enum BrowserPictureInPictureScript {
           }
           document.addEventListener('pointerdown', observeInteraction, true);
           document.addEventListener('keydown', observeInteraction, true);
-          document.addEventListener('visibilitychange', () => { lastState = ''; schedule(); });
+          document.addEventListener('visibilitychange', () => {
+            hiddenAt = document.hidden ? performance.now() : -Infinity;
+            if (document.hidden) setTimeout(schedule, departureGraceMilliseconds);
+            lastState = '';
+            schedule();
+          });
           addEventListener('resize', schedule);
           addEventListener('scroll', schedule, { passive: true, capture: true });
           addEventListener('pageshow', () => { lastState = ''; schedule(); });
