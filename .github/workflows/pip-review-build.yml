@@ -1,0 +1,39 @@
+name: Build isolated PiP experiment
+on:
+  push:
+    branches: [test/pip-macos-build]
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: xcode-27
+    timeout-minutes: 65
+    env:
+      CREST_CONTENT_FILTER_REPOSITORY: crest-browser/Crest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-apple-build
+      - name: Build the isolated Mac composition
+        run: |
+          set -o pipefail
+          xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/crest-build.log" 2>&1 || {
+              grep -B2 -A3 'error:' "$RUNNER_TEMP/crest-build.log" | tail -140
+              exit 1
+            }
+          products="$RUNNER_TEMP/derived/Build/Products/Release"
+          mkdir "$RUNNER_TEMP/pip-products"
+          for item in CrestChromiumUI.framework Sparkle.framework CrestDockTilePlugin.docktileplugin crest-browser; do
+            ditto "$products/$item" "$RUNNER_TEMP/pip-products/$item"
+          done
+          cp "$products/CrestCore/CrestCore.Native.dylib" "$RUNNER_TEMP/pip-products/"
+          ditto -c -k --keepParent "$RUNNER_TEMP/pip-products" "$RUNNER_TEMP/pip-products.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pip-review-products
+          path: ${{ runner.temp }}/pip-products.zip
+          retention-days: 2
