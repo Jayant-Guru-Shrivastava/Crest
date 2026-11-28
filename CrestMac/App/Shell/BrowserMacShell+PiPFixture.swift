@@ -85,13 +85,37 @@ extension BrowserMacShell {
                 }
             } catch { record(await describe()); throw error }
             record(await describe())
+            @MainActor func rendererState() async -> String {
+                guard let web=page.webKitView else {return "Chromium route"}
+                let body=BrowserMediaPlayerPolicyScript.source + """
+                \nreturn JSON.stringify({ready:globalThis.__crestPictureInPicture?.snapshot(),visibility:document.visibilityState,
+                  players:Array.from(document.querySelectorAll('video')).map(v=>({playing:!v.paused,muted:v.muted,allowed:!v.disablePictureInPicture,
+                  supports:v.webkitSupportsPresentationMode?.('picture-in-picture'),decorative:isDecorative(v),controls:hasPlayerControls(v,false,true),
+                  box:[v.getBoundingClientRect().x,v.getBoundingClientRect().y,v.getBoundingClientRect().width,v.getBoundingClientRect().height].map(Math.round)}))});
+                """
+                return (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:BrowserPictureInPictureContentBridge.contentWorld)) as? String ?? "No snapshot"
+            }
+            _ = await script("""
+                globalThis.__crestPublicEvents = [];
+                for(const type of ['visibilitychange','pause','playing','emptied','enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'])
+                  document.addEventListener(type,e=>{const v=e.target.tagName==='VIDEO'?e.target:null;globalThis.__crestPublicEvents.push({event:type,at:Math.round(performance.now()),hidden:document.hidden,v:v?Array.from(document.querySelectorAll('video')).indexOf(v):-1,playing:v?!v.paused:false,loaded:v?v.readyState:-1,pip:!!document.pictureInPictureElement});},true);
+                return true;
+                """)
             var failures = 0
-            for mode in ["tab", "app", "desktop"] {
+            for mode in ["tab", "app", "desktop", "manual-before-tab"] {
                 var helper: NSRunningApplication?
                 do {
                     context.browser.selectTab(tab)
                     window.makeKeyAndOrderFront(nil)
                     NSApp.activate(ignoringOtherApps: true)
+                    try await waitFor("The source is back on screen for "+mode) { NSApp.isActive && window.isOnActiveSpace && context.pages.activeTabID==tab }
+                    try await waitFor("The Netflix source is ready again for "+mode,seconds:20) {
+                        await script("return "+players+".some(v=>v.videoWidth>0&&!v.disablePictureInPicture&&v.getBoundingClientRect().width>=160);") as? Bool == true
+                    }
+                    if !(await playingPublicPreview()) {
+                        let started=await script("const v="+players+".find(v=>v.muted&&!v.disablePictureInPicture&&v.getBoundingClientRect().width>=160&&getComputedStyle(v).filter==='none');if(!v)return 'unavailable';try{await v.play();return 'started'}catch(e){return e.name};") as? String
+                        record("Started this independent public trailer trial on "+mode+": "+(started ?? "unavailable"))
+                    }
                     try await waitFor("Source is visible, frontmost and playing before "+mode) {
                         guard NSApp.isActive && window.isOnActiveSpace else { return false }
                         return await script("return "+players+".some(v=>!v.paused&&v.muted&&!v.disablePictureInPicture&&v.currentTime>0.25);") as? Bool == true
@@ -107,7 +131,13 @@ extension BrowserMacShell {
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
                     preferences.floatsVideoOnDesktopSwitch = mode == "desktop"
-                    if mode == "tab" {
+                    record("Public player eligibility before "+mode+" "+(await rendererState()))
+                    if mode=="manual-before-tab",let view=page.webKitView {
+                        let body="const candidates="+players+";const v=globalThis.__crestExpectedNetflixPreview || candidates.find(x=>!x.paused&&!x.disablePictureInPicture&&x.getBoundingClientRect().width>=160); if(v&&!v.disablePictureInPicture){v.requestPictureInPicture().catch(()=>{});} true;"
+                        _ = try? await view.evaluateJavaScript(body,in:nil,in:.defaultClient)
+                        try await waitFor("Manual foreground Netflix PiP opened BEFORE the source tab departed") { await ownsFloatingVideo() }
+                    }
+                    if mode == "tab" || mode == "manual-before-tab" {
                         _ = context.browser.openNewTab(url: URL(string: "about:blank")!)
                         try await waitFor("Crest selected a different tab") { context.pages.activeTabID != tab }
                     } else {
@@ -135,7 +165,7 @@ extension BrowserMacShell {
                         guard let actual = await page.pictureInPicture?.timeline(moving: .init(id: timeline.id, seconds: target, relative: false)), abs(actual.position-target)<1 else { throw LivePreviewError.timeout("Seeking the real Netflix preview on "+mode) }
                         record("The floating Netflix preview accepted a seek on "+mode)
                     }
-                } catch { failures+=1;record("FAIL "+mode+" "+String(describing:error));record(await describe()) }
+                } catch { failures+=1;record("FAIL "+mode+" "+String(describing:error));record(await describe());record("Events "+mode+" "+((await script("return JSON.stringify(globalThis.__crestPublicEvents?.slice(-18));")) as? String ?? "none"));record("Late state "+(await rendererState())) }
                 if let helper {
                     _ = helper.terminate()
                     for _ in 0..<50 where !helper.isTerminated {try await Task.sleep(for:.milliseconds(100))}

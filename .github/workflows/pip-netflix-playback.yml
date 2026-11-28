@@ -78,7 +78,7 @@ jobs:
             except subprocess.TimeoutExpired: code=124
           trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
           print(trace)
-          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
+          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line or 'NETFLIX_TRACE' in line))
           if 'DONE failures=' not in trace or 'The Netflix preview kept playing in the panel on desktop' not in trace:
             sys.exit(code or 3)
           sys.exit(code)

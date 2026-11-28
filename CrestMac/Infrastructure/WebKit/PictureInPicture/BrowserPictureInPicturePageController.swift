@@ -136,6 +136,7 @@ final class BrowserPictureInPicturePageController: BrowserPagePictureInPictureCo
     }
 
     func requestAutomaticEntry(for trigger: BrowserAutomaticPictureInPictureCoordinator.Trigger) {
+        print("NETFLIX_TRACE request", trigger, "frames", candidates.count, "active", isPictureInPictureActive)
         coordinator.request(from: self, for: trigger)
     }
 
@@ -201,6 +202,7 @@ final class BrowserPictureInPicturePageController: BrowserPagePictureInPictureCo
     }
 
     private func receiveRequestOutcome(documentID: String, requestID: String?, succeeded: Bool) {
+        print("NETFLIX_TRACE settled",succeeded,requestID == automaticRequest?.id.uuidString)
         guard requestID == automaticRequest?.id.uuidString else { return }
         if succeeded { activeDocuments[documentID] = automaticRequest?.candidate.frame }
         finish(succeeded: succeeded)
@@ -236,6 +238,7 @@ final class BrowserPictureInPicturePageController: BrowserPagePictureInPictureCo
             completion(false)
             return
         }
+        print("NETFLIX_TRACE beginning",candidate.videoID,candidate.score)
         let request = AutomaticRequest(id: UUID(), candidate: candidate)
         automaticRequest = request
         self.completion = completion
@@ -254,6 +257,7 @@ final class BrowserPictureInPicturePageController: BrowserPagePictureInPictureCo
             in: candidate.frame, in: BrowserPictureInPictureContentBridge.contentWorld
         ) { [weak self] result in
             guard let self, self.automaticRequest?.id == request.id else { return }
+            print("NETFLIX_TRACE evaluated",result)
             switch result {
             case .success(let value) where value as? Bool == true: break
             default: self.finish(succeeded: false)
