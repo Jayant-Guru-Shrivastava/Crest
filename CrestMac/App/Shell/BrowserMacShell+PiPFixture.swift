@@ -52,12 +52,15 @@ extension BrowserMacShell {
                 try await Task.sleep(for:.milliseconds(850))
             }
             @MainActor func verifyPlayback(_ name: String) async throws {
+                let began = ProcessInfo.processInfo.systemUptime
                 try await until(name + " opened Chromium video PiP") {
                     guard await isFloating() else {return false}
                     return NSApp.windows.contains {
                         $0 is BrowserPictureInPictureWindow && $0.isVisible && $0.isOnActiveSpace
                     }
                 }
+                let observedMilliseconds = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
+                log("Observed the \(name) player \(observedMilliseconds) ms after the destination was detected (120 ms polling)")
                 let first = await command(page, "return document.pictureInPictureElement.currentTime;") as? Double ?? -100
                 try await until(name + " kept the video moving in the panel") {
                     guard let time = await command(page, "return document.pictureInPictureElement?.currentTime;") as? Double
@@ -76,7 +79,7 @@ extension BrowserMacShell {
                 return try await NSWorkspace.shared.openApplication(at:root.appendingPathComponent(name+".app"),configuration:settings)
             }
             var failures=0
-            for mode in ["tab", "app", "desktop"] {
+            for mode in ["tab", "app", "desktop", "tab", "app", "desktop"] {
                 var other: NSRunningApplication?
                 var soughtFromPanel = false
                 do {
