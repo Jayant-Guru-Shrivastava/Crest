@@ -74,6 +74,10 @@ extension BrowserMacShell {
                             }
                         }
                         record("Clicked the public trailer’s visible Play button in the real browser window")
+                        for _ in 0..<18 {
+                            if await playingPublicPreview() { break }
+                            try await Task.sleep(for:.milliseconds(160))
+                        }
                     }
                     if !(await playingPublicPreview()) {
                         // An explicit media play request tests departure from a playing
@@ -95,12 +99,6 @@ extension BrowserMacShell {
                 """
                 return (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:BrowserPictureInPictureContentBridge.contentWorld)) as? String ?? "No snapshot"
             }
-            _ = await script("""
-                globalThis.__crestPublicEvents = [];
-                for(const type of ['visibilitychange','pause','playing','emptied','enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'])
-                  document.addEventListener(type,e=>{const v=e.target.tagName==='VIDEO'?e.target:null;globalThis.__crestPublicEvents.push({event:type,at:Math.round(performance.now()),hidden:document.hidden,v:v?Array.from(document.querySelectorAll('video')).indexOf(v):-1,playing:v?!v.paused:false,loaded:v?v.readyState:-1,pip:!!document.pictureInPictureElement});},true);
-                return true;
-                """)
             var failures = 0
             let trial = ProcessInfo.processInfo.environment["CREST_PUBLIC_NETFLIX_TRIAL"]
             let modes = trial.map { [$0] } ?? ["tab", "app", "desktop", "manual-before-tab"]
@@ -122,6 +120,38 @@ extension BrowserMacShell {
                         guard NSApp.isActive && window.isOnActiveSpace else { return false }
                         return await script("return "+players+".some(v=>!v.paused&&v.muted&&!v.disablePictureInPicture&&v.currentTime>0.25);") as? Bool == true
                     }
+                    // A public title may navigate again as it initializes its
+                    // trailer. A paused or replaced preview isn't a departure
+                    // from a playing video. Observe the same live DOM player
+                    // advancing and wait for Crest to know it before leaving.
+                    for attempt in 0..<3 {
+                        let fingerprint = await script("""
+                          const vs=Array.from(document.querySelectorAll('video'));
+                          const v=vs.find(x=>x.muted&&!x.disablePictureInPicture&&x.getBoundingClientRect().width>=160&&getComputedStyle(x).filter==='none');
+                          if(!v)return null;
+                          if(v.paused)try{await v.play()}catch(e){return null}
+                          globalThis.__crestStablePublicPreview={v,src:v.currentSrc,t:v.currentTime};
+                          return performance.timeOrigin;
+                          """) as? Double
+                        try await Task.sleep(for:.milliseconds(1600))
+                        let stable = await script("""
+                          const s=globalThis.__crestStablePublicPreview;
+                          return !!(s&&s.v.isConnected&&!s.v.paused&&s.v.readyState>=2&&s.v.muted&&!s.v.disablePictureInPicture
+                            &&s.src===s.v.currentSrc&&s.v.currentTime>s.t+0.7);
+                          """) as? Bool == true
+                        let native = (page.pictureInPicture as? BrowserPictureInPicturePageController)?.canAutomaticallyEnterPictureInPicture == true
+                        if stable && native, let fingerprint {
+                            record("Same permitted Netflix foreground video advancing before "+mode+", document "+String(format:"%.0f",fingerprint))
+                            break
+                        }
+                        if attempt==2 {throw LivePreviewError.timeout("The public site did not keep an eligible foreground video playing before "+mode)}
+                    }
+                    _ = await script("""
+                globalThis.__crestPublicEvents = [];
+                for(const type of ['visibilitychange','pause','playing','emptied','enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'])
+                  document.addEventListener(type,e=>{const v=e.target.tagName==='VIDEO'?e.target:null;globalThis.__crestPublicEvents.push({event:type,at:Math.round(performance.now()),hidden:document.hidden,v:v?Array.from(document.querySelectorAll('video')).indexOf(v):-1,playing:v?!v.paused:false,loaded:v?v.readyState:-1,pip:!!document.pictureInPictureElement});},true);
+                return true;
+                """)
                     let expected = await script("""
                         const candidates = Array.from(document.querySelectorAll('video')).filter(v => !v.paused && !v.disablePictureInPicture && v.videoWidth > 0);
                         const sharp = candidates.find(v => !getComputedStyle(v).filter.includes('blur') && candidates.some(other => other !== v && other.currentSrc === v.currentSrc && getComputedStyle(other).filter.includes('blur')));
@@ -129,7 +159,6 @@ extension BrowserMacShell {
                         return sharp ? 'foreground of a mirrored trailer' : candidates.length === 1 ? 'single playing trailer' : 'multiple players';
                         """) as? String ?? "unknown"
                     record("Netflix source layout on " + mode + " was " + expected)
-                    try await Task.sleep(for: .seconds(1))
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
                     preferences.floatsVideoOnDesktopSwitch = mode == "desktop"
@@ -165,6 +194,10 @@ extension BrowserMacShell {
                     if let timeline = await page.pictureInPicture?.timeline(moving: nil), timeline.end-timeline.start>5 {
                         let target = timeline.position < timeline.end-4 ? timeline.position+2 : timeline.start+1
                         guard let actual = await page.pictureInPicture?.timeline(moving: .init(id: timeline.id, seconds: target, relative: false)), abs(actual.position-target)<1 else { throw LivePreviewError.timeout("Seeking the real Netflix preview on "+mode) }
+                        try await waitFor("The same Netflix video kept playing AFTER the seek on "+mode,seconds:5) {
+                            guard let t=await script("const v="+floating+";return v&&!v.paused ? v.currentTime : -1;") as? Double else{return false}
+                            return t>target+0.35 && t<target+6
+                        }
                         record("The floating Netflix preview accepted a seek on "+mode)
                     }
                 } catch { failures+=1;record("FAIL "+mode+" "+String(describing:error));record(await describe());record("Events "+mode+" "+((await script("return JSON.stringify(globalThis.__crestPublicEvents?.slice(-18));")) as? String ?? "none"));record("Late state "+(await rendererState())) }

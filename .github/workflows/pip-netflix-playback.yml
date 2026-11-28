@@ -70,7 +70,9 @@ jobs:
           done
           python3 -u SpaceFixture/independent_public_trials.py "$fixture"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
         with:
+          if-no-files-found: ignore
           name: public-netflix-test-host
           path: ${{ runner.temp }}/pip/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI
           retention-days: 1
