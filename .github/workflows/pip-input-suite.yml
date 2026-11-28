@@ -1,0 +1,39 @@
+name: Test native Mac PiP input and video ownership
+on:
+  push:
+    branches: [test/pip-input-suite]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      CREST_ISOLATED_SESSION: '1'
+      CREST_USE_IN_MEMORY_CREDENTIALS: '1'
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the unchanged portable core and the Xcode project
+        run: |
+          set -eu
+          gh run download 46095157290 -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$RUNNER_TEMP/inputs"
+          ditto -x -k "$RUNNER_TEMP/inputs/pip-products.zip" "$RUNNER_TEMP/inputs"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Run the PiP tests inside the Mac app
+        run: |
+          set -eu
+          xcodebuild test -project Crest.xcodeproj -scheme Crest -configuration Release \
+            -destination 'platform=macOS,arch=arm64' -derivedDataPath "$RUNNER_TEMP/derived" \
+            -only-testing:CrestTests/BrowserPictureInPictureGeometryTests \
+            -only-testing:CrestTests/BrowserPictureInPictureTimelineTests \
+            CREST_CORE_LIBRARY_DIR="$RUNNER_TEMP/inputs/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            ENABLE_TESTABILITY=YES 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) CREST_TEST_FIXTURES' \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- CODE_SIGN_ENTITLEMENTS= DEVELOPMENT_TEAM= ENABLE_HARDENED_RUNTIME=NO \
+            > "$RUNNER_TEMP/focused.log" 2>&1 || { grep -E -B2 -A2 'error:|failed|issue recorded' "$RUNNER_TEMP/focused.log" | tail -85; exit 1; }
+          grep -E 'passed|TEST SUCCEEDED' "$RUNNER_TEMP/focused.log" | tail -24
