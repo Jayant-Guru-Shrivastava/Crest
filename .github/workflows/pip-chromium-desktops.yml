@@ -16,7 +16,7 @@ jobs:
         run: |
           python3 -u - <<'PYTHON'
           import json,os,subprocess,time
-          ids={'46097090013':'Chromium engine','46106037674':'pinch-enabled production host'}
+          ids={'46097090013':'Chromium engine','46108197865':'pinch-enabled production host'}
           previous={}
           while ids:
               for run_id in list(ids):
@@ -34,7 +34,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      HOST_RUN: '46106037674'
+      HOST_RUN: '46108197865'
       ENGINE_RUN: '46097090013'
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: '1'

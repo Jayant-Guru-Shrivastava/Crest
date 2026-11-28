@@ -91,7 +91,8 @@ extension BrowserMacShell {
                 let ratio=width/panel.videoContainer.bounds.height
                 let wasActive=NSApp.isActive
                 panel.sendEvent(FixturePinch(0,.began))
-                panel.sendEvent(FixturePinch(0.2,.changed))
+                guard let surface=panel.contentView else { throw FixtureFailure.missingWindow }
+                surface.magnify(with: FixturePinch(0.2,.changed))
                 panel.sendEvent(FixturePinch(0.1,.changed))
                 let grown=panel.videoContainer.bounds.size
                 panel.sendEvent(FixturePinch(-0.3,.changed))
