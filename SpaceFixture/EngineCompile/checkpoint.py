@@ -20,7 +20,7 @@ def entries():
     return {p.relative_to(cache):p.stat().st_size for p in cache.rglob("*") if p.is_file() and p.name.endswith(("M","R"))}
 initial=entries()
 print("Restored compiler entries:",len(initial),flush=True)
-proc=subprocess.Popen(["ninja","-C",out,"-j4","chrome"],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+proc=subprocess.Popen(["ninja","-C",out,"-j4","chrome"],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace")
 checkpoint=[]
 def limit():
     deadline=time.monotonic()+260*60

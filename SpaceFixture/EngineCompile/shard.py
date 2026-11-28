@@ -3,29 +3,20 @@ import hashlib, os, re, subprocess, sys, shutil, signal, threading, time
 from pathlib import Path
 out=Path(sys.argv[1]); slot=int(sys.argv[2]);total=int(sys.argv[3])
 if not 0<=slot<total:raise ValueError('shard outside matrix')
-commands=subprocess.Popen(['ninja','-C',str(out),'-t','commands','chrome'],stdout=subprocess.PIPE,text=True)
-output=re.compile(r'(?:^|\s)-o\s+(?:"([^"]+\.o)"|(obj/[^\s]+\.o))(?=\s|$)')
-targets=set()
-for cmd in commands.stdout:
-    m=output.search(cmd)
-    if not m or not re.search(r'(?:^|\s)-c(?:\s|$)',cmd):continue
-    name=m.group(1) or m.group(2)
-    if name.startswith('obj/'):targets.add(name)
-if commands.wait():raise SystemExit("Ninja could not inspect the Chromium target")
-if len(targets)<10000:
- graph=subprocess.Popen(['ninja','-C',str(out),'-t','graph','chrome'],stdout=subprocess.PIPE,text=True)
- for line in graph.stdout:
-  match=re.search(r'\[label="(obj/[^"]+\.o)"',line)
-  if match:targets.add(match.group(1))
- if graph.wait() or len(targets)<10000:raise SystemExit(f'Could not identify the Chromium compilation graph ({len(targets)} units)')
-shard=sorted(t for t in targets if int.from_bytes(hashlib.sha256(t.encode()).digest()[:8],'big')%total==slot)
+# Ninja can list every transitive file directly. Its command lines can contain
+# binary generator arguments, and do not identify unique targets reliably.
+raw=subprocess.check_output(['ninja','-C',str(out),'-t','inputs','-0','-E','chrome'])
+targets={os.fsdecode(path) for path in raw.split(b'\0') if path.startswith(b'obj/') and path.endswith(b'.o')}
+if len(targets)<10000:raise SystemExit(f'Expected Chromium object inputs, found {len(targets)}')
+shard=sorted(t for t in targets if int.from_bytes(hashlib.sha256(os.fsencode(t)).digest()[:8],'big')%total==slot)
 ninja=out/f'pip-shard-{slot}.ninja'
-with ninja.open('w') as f:
+with ninja.open('w',encoding='utf-8',errors='surrogateescape') as f:
  f.write('include build.ninja\n\nbuild pip-cache-shard: phony')
  for name in shard:f.write(' $\n  '+name.replace('$','$$').replace(' ','$ ').replace(':','$:'))
  f.write('\n')
 print(f'Shard {slot+1}/{total}: {len(shard)} of {len(targets)} browser object files',flush=True)
-p=subprocess.Popen(['ninja','-C',str(out),'-f',ninja.name,'-j4','pip-cache-shard'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,start_new_session=True)
+if '--list-only' in sys.argv[4:]:raise SystemExit(0)
+p=subprocess.Popen(['ninja','-C',str(out),'-f',ninja.name,'-j4','pip-cache-shard'],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors='replace',start_new_session=True)
 partial=[]
 def budget():
  deadline=time.monotonic()+250*60
