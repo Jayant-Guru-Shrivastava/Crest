@@ -1,0 +1,240 @@
+name: Resume Chromium verification if a hosted engine build exhausts its resources
+on:
+  push:
+    branches: [test/pip-resumable-native]
+permissions:
+  actions: read
+  contents: read
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  CREST_ISOLATED_SESSION: '1'
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: /Users/runner/crest-pip-native
+jobs:
+  primary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      resume: ${{ steps.status.outputs.resume }}
+    steps:
+      - id: status
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -u - <<'PY'
+          import json,os,subprocess,time
+          n='46097090013';repo=os.environ['GITHUB_REPOSITORY']
+          while True:
+              p=subprocess.run(['gh','api','repos/'+repo+'/actions/runs/'+n],capture_output=True,text=True)
+              if p.returncode:time.sleep(45);continue
+              r=json.loads(p.stdout)
+              if r['status']=='completed':break
+              time.sleep(55)
+          reason=r['conclusion'];resume=reason=='timed_out'
+          if reason=='failure':
+              d=subprocess.run(['gh','run','view',n,'-R',repo,'--log-failed'],capture_output=True,text=True).stdout.lower()
+              resume=any(x in d for x in ['free disk space','no space left on device','exceeded the maximum execution time','lost communication with the server'])
+          print('Primary conclusion:',reason,'Run the split build:',resume)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:print('resume='+str(resume).lower(),file=f)
+          PY
+  warm:
+    if: needs.primary.outputs.resume == 'true'
+    needs: primary
+    runs-on: macos-26
+    timeout-minutes: 325
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2]
+    env:
+      CCACHE_DIR: /Users/runner/crest-pip-shards/${{ matrix.part }}
+      CCACHE_MAXSIZE: 2200M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the pinned engine and host
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - name: Compile this part of the Chromium graph
+        run: python3 -u SpaceFixture/EngineCompile/shard.py /Users/runner/crest-pip-native/src/out/CrestBaseline ${{ matrix.part }} 3
+      - name: Inspect compiler cache
+        run: ccache --show-stats
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/${{ matrix.part }}
+          key: pip-resume-${{ github.run_id }}-${{ matrix.part }}-${{ github.run_attempt }}
+  assemble:
+    needs: warm
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: /Users/runner/crest-pip-combined-cache
+      CCACHE_MAXSIZE: 8G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the same source and compilation flags
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/0
+          key: pip-resume-${{ github.run_id }}-0-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-0-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/1
+          key: pip-resume-${{ github.run_id }}-1-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-1-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/2
+          key: pip-resume-${{ github.run_id }}-2-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-2-
+      - name: Build and link with the compiled pieces
+        run: |
+          set -euo pipefail
+          mkdir -p "$CCACHE_DIR"
+          for index in 0 1 2; do
+            if test -d "/Users/runner/crest-pip-shards/$index"; then
+              rsync -a --exclude stats --exclude ccache.conf "/Users/runner/crest-pip-shards/$index/" "$CCACHE_DIR/"
+            fi
+          done
+          export CCACHE_READONLY=true
+          src=/Users/runner/crest-pip-native/src
+          python3 -u Scripts/control-plane/build-chromium-baseline.py --source "$src" --ninja "$(command -v ninja)" --jobs 4 --min-free-gib 15 |
+            awk '!/^\[[0-9]+\/[0-9]+\]/ || NR%300 == 0 {print; fflush()}'
+          python3 - "$src" <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0,'Scripts/control-plane')
+          import chromium_fork
+          app=Path(sys.argv[1])/'out/CrestBaseline/Chromium.app'
+          chromium_fork.require_crest_launch(app)
+          with chromium_fork.launch_directory('crest-resume-render-') as d:
+              chromium_fork.check_renders_page(app/'Contents/MacOS/Chromium',d,timeout=120)
+          PY
+          ditto -c -k --keepParent "$src/out/CrestBaseline/Chromium.app" "$RUNNER_TEMP/crest-pip-arm64.zip"
+          shasum -a 256 "$RUNNER_TEMP/crest-pip-arm64.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: crest-pip-engine-arm64
+          path: ${{ runner.temp }}/crest-pip-arm64.zip
+          retention-days: 1
+          compression-level: 0
+  browser:
+    needs: assemble
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      HOST_RUN: '46108197865'
+      ENGINE_RUN: ${{ github.run_id }}
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the native Mac core and Chromium
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          mkdir -p "$fixture/host-zip" "$fixture/engine"
+          gh run download "$HOST_RUN" -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$fixture/host-zip"
+          ditto -x -k "$fixture/host-zip/pip-products.zip" "$fixture"
+          if test -z "$ENGINE_RUN"; then
+            tag="$(python3 Scripts/control-plane/chromium_engine.py tag)"
+            asset="$(python3 Scripts/control-plane/chromium_engine.py asset)"
+            gh release download "$tag" -R crest-browser/Crest -p "$asset" -p "$asset.sha256" -D "$fixture/engine"
+            (cd "$fixture/engine"; shasum -a 256 -c "$asset.sha256")
+            ditto -x -k "$fixture/engine/$asset" "$fixture/engine"
+          else
+            gh run download "$ENGINE_RUN" -R "$GITHUB_REPOSITORY" -n crest-pip-engine-arm64 -D "$fixture/engine"
+            ditto -x -k "$fixture/engine/crest-pip-arm64.zip" "$fixture/engine"
+          fi
+      - name: Build the test host with Crest’s normal controls and engines
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            CREST_CORE_LIBRARY_DIR="$fixture/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -B2 -A2 'error:' "$RUNNER_TEMP/build.log" | tail -75; exit 1; }
+          mkdir -p "$fixture/production"
+          ln -s "$fixture/engine" "$fixture/production/engine"
+          ln -s "$fixture/pip-products" "$fixture/production/pip-products"
+          python3 SpaceFixture/package.py "$fixture/production"
+          ditto "$RUNNER_TEMP/derived/Build/Products/Release/CrestChromiumUI.framework" "$fixture/pip-products/CrestChromiumUI.framework"
+          python3 SpaceFixture/package.py "$fixture"
+      - name: Play a muted preview, switch tabs, switch apps, and leave the desktop
+        env:
+          CREST_ISOLATED_SESSION: '1'
+          CREST_USE_IN_MEMORY_CREDENTIALS: '1'
+          CREST_ISOLATED_PERSISTENCE_ID: 'pip-native-desktop-check'
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          export CREST_PIP_ACCEPTANCE_DIR="$fixture"
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/Companion.swift -o "$fixture/companion"
+          for name in Other Fullscreen; do
+            app="$fixture/$name.app/Contents"
+            mkdir -p "$app/MacOS"
+            cp "$fixture/companion" "$app/MacOS/probe"
+            plutil -create xml1 "$app/Info.plist"
+            plutil -insert CFBundleIdentifier -string "local.crest.fixture.$name" "$app/Info.plist"
+            plutil -insert CFBundleName -string "$name" "$app/Info.plist"
+            plutil -insert CFBundleExecutable -string probe "$app/Info.plist"
+            plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+            codesign --force --sign - "$fixture/$name.app"
+          done
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          ffmpeg -nostdin -loglevel error -f lavfi -i 'testsrc2=size=480x270:rate=12' -t 75 -c:v libx264 -crf 30 -pix_fmt yuv420p -g 12 -movflags +faststart "$fixture/clip.mp4"
+          cp SpaceFixture/server.mjs "$fixture/server.mjs"
+          node "$fixture/server.mjs" > "$fixture/server.log" 2>&1 &
+          for i in {1..20}; do test -s "$fixture/port" && break; sleep 1; done
+          python3 - "$fixture" <<'PY'
+          import os,pathlib,subprocess,sys
+          p=pathlib.Path(sys.argv[1])
+          with (p/'browser.log').open('w') as stream:
+            try:
+              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+              code=result.returncode
+            except subprocess.TimeoutExpired: code=124
+          trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
+          print(trace)
+          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
+          events=p/'events.jsonl'
+          if events.exists():
+            import json
+            media=[json.loads(line) for line in events.read_text().splitlines()]
+            keep={'playing','pause','visibility','enterpictureinpicture','leavepictureinpicture','seeked'}
+            for item in [m for m in media if m.get('event') in keep][-60:]:
+                print('MEDIA',item.get('at'),item['event'],'t=',round(item['time'],2),'paused=',item['paused'],'visible=',item['visible'],'pip=',item['pip'])
+          if 'DONE failures=' not in trace:
+            print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
+          if os.environ.get('ENGINE_RUN'):sys.exit(code)
+          PY
+      - name: Assemble the verified user preview
+        id: delivery
+        run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.delivery.outputs.upload_zip == 'true'
+        with:
+          name: verified-crest-pip-apple-silicon
+          path: ${{ runner.temp }}/pip/Crest-PiP-Experiment-Apple-Silicon.zip
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: pip-desktop-test-evidence
+          path: |
+            ${{ runner.temp }}/pip/trace.txt
+            ${{ runner.temp }}/pip/events.jsonl
+            ${{ runner.temp }}/pip/floating-player.png
+          retention-days: 1
+          if-no-files-found: ignore
