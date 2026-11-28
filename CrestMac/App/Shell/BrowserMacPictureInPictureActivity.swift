@@ -70,6 +70,9 @@ final class BrowserMacPictureInPictureActivity: NSObject {
         guard NSApp.isActive, window.isKeyWindow, window.isOnActiveSpace,
             let pages = pagesForWindow(window), pages.presentationWindow === window
         else { return }
+        // Returning to a Space can reactivate a window that kept key status
+        // throughout the transition. AppKit need not send didBecomeKey again.
+        focusedWindow = window
         pages.returnPictureInPictureToVisibleSources()
     }
 
