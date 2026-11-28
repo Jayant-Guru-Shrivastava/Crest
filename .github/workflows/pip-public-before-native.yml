@@ -1,0 +1,77 @@
+name: Measure the live Netflix title on the released Chromium engine before the fix
+on:
+  push:
+    branches: [test/pip-public-before-native]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  browser:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      HOST_RUN: '46106037674'
+      ENGINE_RUN: ''
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the native Mac core and Chromium
+        run: |
+          set -eu
+          echo "This comparison uses Crest's released, unmodified chromium-engine-1287d6f1293f8f1a."
+          fixture="$RUNNER_TEMP/pip"
+          mkdir -p "$fixture/host-zip" "$fixture/engine"
+          gh run download "$HOST_RUN" -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$fixture/host-zip"
+          ditto -x -k "$fixture/host-zip/pip-products.zip" "$fixture"
+          if test -z "$ENGINE_RUN"; then
+            tag="chromium-engine-1287d6f1293f8f1a"
+            asset="Crest-Chromium-Engine-1287d6f1293f8f1a-universal.zip"
+            gh release download "$tag" -R crest-browser/Crest -p "$asset" -p "$asset.sha256" -D "$fixture/engine"
+            (cd "$fixture/engine"; shasum -a 256 -c "$asset.sha256")
+            ditto -x -k "$fixture/engine/$asset" "$fixture/engine"
+          else
+            gh run download "$ENGINE_RUN" -R "$GITHUB_REPOSITORY" -n crest-pip-engine-arm64 -D "$fixture/engine"
+            ditto -x -k "$fixture/engine/crest-pip-arm64.zip" "$fixture/engine"
+          fi
+      - name: Assemble the real Chromium browser with the independent live-site test driver
+        run: |
+          set -eu
+          f="$RUNNER_TEMP/pip"
+          mkdir -p "$f/driver"
+          gh run download 46128442523 -R "$GITHUB_REPOSITORY" -n public-chromium-driver -D "$f/driver"
+          cp "$f/driver/CrestChromiumUI" "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
+          chmod +x "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
+          python3 SpaceFixture/package.py "$f"
+      - name: Open the public Netflix title in a clean profile and leave its muted preview playing
+        env:
+          CREST_ISOLATED_SESSION: '1'
+          CREST_USE_IN_MEMORY_CREDENTIALS: '1'
+          CREST_ISOLATED_PERSISTENCE_ID: 'pip-native-desktop-check'
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          export CREST_PIP_ACCEPTANCE_DIR="$fixture"
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/Companion.swift -o "$fixture/companion"
+          for name in Other Fullscreen; do
+            app="$fixture/$name.app/Contents"
+            mkdir -p "$app/MacOS"
+            cp "$fixture/companion" "$app/MacOS/probe"
+            plutil -create xml1 "$app/Info.plist"
+            plutil -insert CFBundleIdentifier -string "local.crest.fixture.$name" "$app/Info.plist"
+            plutil -insert CFBundleName -string "$name" "$app/Info.plist"
+            plutil -insert CFBundleExecutable -string probe "$app/Info.plist"
+            plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+            codesign --force --sign - "$fixture/$name.app"
+          done
+          python3 -u SpaceFixture/independent_public_trials.py "$fixture"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: released-chromium-netflix-evidence
+          path: |
+            ${{ runner.temp }}/pip/public-*/trace.txt
+          retention-days: 1
+          if-no-files-found: ignore
