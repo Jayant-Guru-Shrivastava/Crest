@@ -13,7 +13,7 @@ def mark(value):
     with open(os.environ["GITHUB_OUTPUT"],"a") as output:
         print("ready="+str(value).lower(),file=output)
 
-run = "/actions/runs/46109254292"
+run = "/actions/runs/46125182837"
 until = time.monotonic()+int(sys.argv[1])*60
 last = None
 while time.monotonic() < until:
@@ -21,7 +21,8 @@ while time.monotonic() < until:
     jobs = api(run+"/jobs")
     assets = api(run+"/artifacts")
     if state and jobs and assets:
-        complete = any(j["name"]=="assemble" and j["conclusion"]=="success" for j in jobs["jobs"])
+        complete = any(j["conclusion"]=="success" and (j["name"]=="assemble" or
+                       (j["name"]=="checkpoint" and any(step["name"]=="Package the completed native engine" and step["conclusion"]=="success" for step in j["steps"]))) for j in jobs["jobs"])
         published = any(a["name"]=="crest-pip-engine-arm64" and not a["expired"] for a in assets["artifacts"])
         summary = [(j["name"],j["status"],j["conclusion"]) for j in jobs["jobs"]]
         if summary != last:

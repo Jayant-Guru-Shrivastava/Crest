@@ -25,19 +25,33 @@ jobs:
     timeout-minutes: 345
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      ready: ${{ steps.watch.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 325
+  third-wait:
+    needs: [first-wait, second-wait]
+    if: needs.second-wait.result == 'success' && needs.second-wait.outputs.ready != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
       - run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
   preview:
-    needs: [first-wait, second-wait]
-    if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.result == 'success')
+    needs: [first-wait, second-wait, third-wait]
+    if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.outputs.ready == 'true' || needs.third-wait.result == 'success')
     runs-on: xcode-27
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
       HOST_RUN: '46122062942'
-      ENGINE_RUN: '46109254292'
+      ENGINE_RUN: '46125182837'
       PRIMARY_ACCEPTANCE_RUN: ''
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
