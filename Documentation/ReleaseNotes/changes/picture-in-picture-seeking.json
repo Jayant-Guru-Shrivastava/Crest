@@ -11,6 +11,18 @@
       "category": "improved",
       "message": "WebKit can float an autoplaying preview with separate pause and audio controls, even when its player has no timeline. Thanks to Jayant Guru Shrivastava (@Jayant-Guru-Shrivastava).",
       "platforms": ["mac"]
+    },
+    {
+      "id": "chromium-automatic-pip-without-audio-focus",
+      "category": "fixed",
+      "message": "Automatic Picture in Picture can select a playing Chromium video even when it is muted or has no audio track. Thanks to Jayant Guru Shrivastava (@Jayant-Guru-Shrivastava).",
+      "platforms": ["mac"]
+    },
+    {
+      "id": "mac-pip-trackpad-pinch-resize",
+      "category": "improved",
+      "message": "Pinch over a Picture in Picture video to resize it, including while another app is active. Thanks to Jayant Guru Shrivastava (@Jayant-Guru-Shrivastava).",
+      "platforms": ["mac"]
     }
   ]
 }

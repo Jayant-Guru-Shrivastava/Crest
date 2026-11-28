@@ -338,6 +338,9 @@ engine::PageMediaActivity PageMedia::Activity() const {
 
 void PageMedia::PlayerStarted(const content::MediaPlayerId& id, bool has_video, bool has_audio) {
   if (has_video) {
+    if (video_before_hidden_ && *video_before_hidden_ != id) {
+      video_before_hidden_.reset();
+    }
     playing_videos_.insert(id);
   }
   playing_players_.insert(id);
@@ -382,6 +385,10 @@ void PageMedia::PlayerChanged(const content::MediaPlayerId& id, bool has_video, 
 }
 
 void PageMedia::PlayerDestroyed(const content::MediaPlayerId& id) {
+  if (video_before_hidden_ == id) {
+    video_before_hidden_.reset();
+  }
+  playing_videos_.erase(id);
   sounded_.erase(id);
   if (previewed_ == id) {
     previewed_.reset();
@@ -397,6 +404,7 @@ void PageMedia::DocumentChanged() {
   seen_active_ = false;
   last_playing_ = false;
   playing_videos_.clear();
+  video_before_hidden_.reset();
   played_before_hidden_ = false;
   hold_.Stop();
   previewed_.reset();
@@ -415,7 +423,19 @@ void PageMedia::AddressChanged() {
 }
 
 void PageMedia::VisibilityChanged(bool visible) {
-  played_before_hidden_ = !visible && !playing_videos_.empty();
+  if (visible) {
+    played_before_hidden_ = false;
+    video_before_hidden_.reset();
+    return;
+  }
+  if (played_before_hidden_) {
+    return;
+  }
+  played_before_hidden_ = !playing_videos_.empty();
+  if (playing_videos_.size() == 1u) {
+    video_before_hidden_ = *playing_videos_.begin();
+    hidden_at_ = base::TimeTicks::Now();
+  }
 }
 
 void PageMedia::PictureInPictureChanged(bool active) {
@@ -453,8 +473,8 @@ bool PageMedia::ReturnsFromPictureInPicture() const {
   return leaving_picture_in_picture_ || contents_->HasPictureInPictureDocument();
 }
 
-// The browser's Media Session chooses the active video player and asks its
-// renderer to enter Picture in Picture; no page gesture is synthesized.
+// Prefer the one video the page was playing. Media Session still routes a
+// site-defined PiP action, and chooses the player when more than one plays.
 bool PageMedia::EnterPictureInPicture() {
   if ((!played_before_hidden_ && playing_videos_.empty() && !last_playing_ &&
        contents_->GetCurrentlyPlayingVideoCount() == 0) ||
@@ -464,6 +484,13 @@ bool PageMedia::EnterPictureInPicture() {
   auto* session = content::MediaSession::GetIfExists(contents_);
   if (!session) {
     return false;
+  }
+  if (playing_videos_.size() == 1u) {
+    return session->EnterPictureInPictureForVideo(*playing_videos_.begin());
+  }
+  if (playing_videos_.empty() && video_before_hidden_ &&
+      base::TimeTicks::Now() - hidden_at_ < base::Seconds(1)) {
+    return session->EnterPictureInPictureForVideo(*video_before_hidden_);
   }
   session->EnterPictureInPicture();
   return true;
