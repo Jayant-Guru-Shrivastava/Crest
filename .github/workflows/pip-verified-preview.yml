@@ -109,6 +109,12 @@ jobs:
       - name: Assemble the verified user preview
         id: delivery
         run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
+      - name: Test the ordinary first launch of the clean standalone app
+        run: |
+          set -eu
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/SmokeLauncher.swift -o "$RUNNER_TEMP/test-clean-launch"
+          "$RUNNER_TEMP/test-clean-launch" "$RUNNER_TEMP/pip/Crest PiP Experiment.app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/pip/Crest PiP Experiment.app"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: steps.delivery.outputs.upload_zip == 'true'
         with:
