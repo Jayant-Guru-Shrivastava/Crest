@@ -108,6 +108,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
             return self
         }
 
+        override func magnify(with event: NSEvent) { player?.magnify(with: event) }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseEntered(with event: NSEvent) {
             player?.setPointerInside(true)
@@ -540,10 +541,12 @@ final class BrowserPictureInPictureWindow: NSPanel {
             super.sendEvent(event)
             return
         }
-        resizeFromPinch(by: event.magnification, phase: event.phase)
+        magnify(with: event)
     }
 
-    private func resizeFromPinch(by amount: CGFloat, phase: NSEvent.Phase) {
+    override func magnify(with event: NSEvent) {
+        let amount = event.magnification
+        let phase = event.phase
         guard drag == nil, amount.isFinite, let visible = screen?.visibleFrame else { return }
         let cancelled = phase.contains(.cancelled)
         let border = 2 * borderWidth
