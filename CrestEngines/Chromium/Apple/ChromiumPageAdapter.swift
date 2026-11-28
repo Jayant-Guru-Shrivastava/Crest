@@ -202,6 +202,9 @@
         }
 
         func requestAutomaticEntry(for trigger: BrowserAutomaticPictureInPictureCoordinator.Trigger) {
+            if ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] != nil {
+                print("PIP_TRACE departure: playing=\(page.mediaActivity.contains(.playing)) active=\(isPictureInPictureActive) occupied=\(BrowserDesktopPictureInPictureAccess.isSystemOccupied())")
+            }
             coordinator.request(from: self, for: trigger)
         }
         func returnToTab(reconcileLateEntry: @escaping @MainActor () -> Void) {
@@ -210,7 +213,9 @@
         }
 
         func beginAutomaticPictureInPicture(completion: @escaping @MainActor (Bool) -> Void) {
-            guard page.enterPictureInPicture() else {
+            let sent = page.enterPictureInPicture()
+            if ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] != nil { print("PIP_TRACE native media request accepted=\(sent)") }
+            guard sent else {
                 DiagnosticLog.pages.notice("Chromium page \(page.id) plays no video to float in Picture in Picture")
                 completion(false)
                 return

@@ -54,7 +54,9 @@ extension BrowserMacShell {
             @MainActor func verifyPlayback(_ name: String) async throws {
                 try await until(name + " opened Chromium video PiP") {
                     guard await isFloating() else {return false}
-                    return NSApp.windows.contains { $0 is BrowserPictureInPictureWindow && $0.isVisible }
+                    return NSApp.windows.contains {
+                        $0 is BrowserPictureInPictureWindow && $0.isVisible && $0.isOnActiveSpace
+                    }
                 }
                 let first = await command(page, "return document.pictureInPictureElement.currentTime;") as? Double ?? -100
                 try await until(name + " kept the video moving in the panel") {
@@ -62,7 +64,11 @@ extension BrowserMacShell {
                     else { return false }
                     return time > first + 0.4
                 }
-                guard await flag("document.querySelector('#decoy').currentTime === 0") else { throw FixtureFailure.missingPage }
+                guard let timeline = await page.pictureInPicture?.timeline(moving: nil), timeline.end > 17,
+                    let sought = await page.pictureInPicture?.timeline(moving: .init(id: timeline.id, seconds: 17, relative: false)),
+                    abs(sought.position - 17) < 1, await flag("document.querySelector('#decoy').currentTime === 0")
+                else { throw FixtureFailure.missingPage }
+                log(name + " sought the floating video without moving the other element")
             }
             @MainActor func companion(_ name: String) async throws -> NSRunningApplication {
                 let settings = NSWorkspace.OpenConfiguration()
@@ -88,6 +94,10 @@ extension BrowserMacShell {
                         guard context.pages.activeTabID == tab else {throw FixtureFailure.missingPage}
                     }
                     try await verifyPlayback(mode)
+                    if mode != "tab" {
+                        guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
+                        log("The destination app stayed in front; the source tab stayed selected")
+                    }
                 } catch {
                     failures += 1
                     let data = await command(page, "const v=document.querySelector('video');return JSON.stringify({paused:v?.paused,t:v?.currentTime,visibility:document.visibilityState,pip:!!document.pictureInPictureElement});") as? String ?? "no document"
@@ -103,6 +113,17 @@ extension BrowserMacShell {
                 catch {failures+=1;log("FAIL redock: \(error)")}
                 try await Task.sleep(for:.seconds(2))
             }
+            do {
+                try await prepareSource()
+                preferences.automaticallyEntersPictureInPicture = true
+                preferences.floatsVideoOnAppSwitch = false
+                preferences.floatsVideoOnDesktopSwitch = false
+                _ = await command(page, "document.querySelector('video').disablePictureInPicture = true; return true;")
+                _ = context.browser.openNewTab(url: base.appendingPathComponent("blank"))
+                try await Task.sleep(for: .seconds(3))
+                if await isFloating() { throw FixtureFailure.timeout("site opted out of PiP") }
+                log("Crest respected the website's PiP opt-out")
+            } catch { failures += 1; log("FAIL opt-out: \(error)") }
             log("DONE failures=\(failures)")
             exit(failures == 0 ? 0 : 1)
         } catch {log("FATAL \(error)");exit(2)}

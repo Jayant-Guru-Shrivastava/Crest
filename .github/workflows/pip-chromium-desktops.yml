@@ -83,6 +83,7 @@ jobs:
             except subprocess.TimeoutExpired: code=124
           trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
           print(trace)
+          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
           if 'DONE failures=' not in trace:
             print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
           if os.environ.get('ENGINE_RUN'):sys.exit(code)
