@@ -1,0 +1,28 @@
+name: Measure reusable Chromium compiler output
+on:
+  push:
+    branches: [test/pip-compiler-cache]
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      CCACHE_COMPILERCHECK: content
+      CCACHE_BASEDIR: /Users/runner/crest-pip-native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Prepare the pinned engine
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - name: Measure why Chromium objects missed the compiler cache
+        run: |
+          ccache --version
+          python3 -u SpaceFixture/EngineCompile/diagnose-cache.py /Users/runner/crest-pip-native/src/out/CrestBaseline
