@@ -45,6 +45,11 @@ final class BrowserPictureInPictureWindow: NSPanel {
         }
     }
 
+    private struct Pinch {
+        let original: CGRect
+        var contentWidth: CGFloat
+    }
+
     private struct FrameAnimation {
         let from: CGRect
         let to: CGRect
@@ -149,6 +154,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
     private var aspect: CGFloat
     private var pendingAspectReconcile = false
     private var drag: Drag?
+    private var pinch: Pinch?
     private var destination: CGRect
     private var frameAnimation: FrameAnimation?
     private var displayLink: CADisplayLink?
@@ -276,6 +282,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
     }
 
     func dismiss() {
+        pinch = nil
         setTimelineSource(nil)
         cancelFrameAnimation()
         NSApp.removeWindowsItem(self)
@@ -385,7 +392,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
         let next = Self.aspect(of: size)
         guard next != aspect else { return }
         aspect = next
-        guard drag == nil else {
+        guard drag == nil, pinch == nil else {
             pendingAspectReconcile = true
             return
         }
@@ -445,7 +452,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
     }
 
     private func updateControlVisibility(animated: Bool = true) {
-        let shouldShow = drag?.resizes != true && (pointerIsInside || isKeyWindow)
+        let shouldShow = drag?.resizes != true && pinch == nil && (pointerIsInside || isKeyWindow)
         guard shouldShow != controlsVisible, let controls else { return }
         controlsVisible = shouldShow
         updateScrubber()
@@ -524,6 +531,53 @@ final class BrowserPictureInPictureWindow: NSPanel {
         isPresenting = false
     }
 
+    // MARK: - Actions - Trackpad
+
+    /// Magnification belongs to the panel even over a playback control or
+    /// while another app is active. Other input keeps its usual responder.
+    override func sendEvent(_ event: NSEvent) {
+        guard event.type == .magnify else {
+            super.sendEvent(event)
+            return
+        }
+        resizeFromPinch(by: event.magnification, phase: event.phase)
+    }
+
+    private func resizeFromPinch(by amount: CGFloat, phase: NSEvent.Phase) {
+        guard drag == nil, amount.isFinite, let visible = screen?.visibleFrame else { return }
+        let cancelled = phase.contains(.cancelled)
+        let border = 2 * borderWidth
+        if pinch == nil || phase.contains(.began) {
+            guard !cancelled, !phase.contains(.ended), !phase.contains(.mayBegin), !phase.contains(.stationary) else {
+                return
+            }
+            cancelFrameAnimation()
+            pinch = Pinch(original: frame, contentWidth: max(1, frame.width - border))
+            updateControlVisibility()
+        }
+        guard var pinch else { return }
+        // AppKit sends a factor relative to the preceding event. Accumulate
+        // unrounded video width so small trackpad movements aren't lost.
+        let width = cancelled ? pinch.original.width : pinch.contentWidth * max(0, 1 + amount) + border
+        let scale = max(1, backingScaleFactor)
+        let anchor = Self.nearestEdgeAnchor(of: pinch.original, in: visible)
+        let next = Self.resized(
+            pinch.original, to: width, in: visible, horizontal: anchor.horizontal, vertical: anchor.vertical,
+            borderWidth: borderWidth, aspect: aspect, backingScale: scale)
+        // Forget overshoot at a limit so reversing direction responds at once.
+        pinch.contentWidth = max(1, (abs(next.width - width) <= 0.5 / scale ? width : next.width) - border)
+        self.pinch = pinch
+        destination = next
+        if frame != next { applyFrameWithoutActions(next) }
+
+        if cancelled || phase.contains(.ended) || phase.isEmpty {
+            self.pinch = nil
+            pendingAspectReconcile = false
+            refreshVideoSurface()
+            setPointerInside(frame.contains(NSEvent.mouseLocation))
+        }
+    }
+
     // MARK: - Actions - Pointer
 
     private func resizeEdges(at point: CGPoint) -> (horizontal: CGFloat, vertical: CGFloat) {
@@ -551,6 +605,7 @@ final class BrowserPictureInPictureWindow: NSPanel {
     }
 
     private func beginDrag(at point: CGPoint, time: TimeInterval) {
+        guard pinch == nil else { return }
         cancelFrameAnimation()
         let edges = resizeEdges(at: point)
         let start = NSEvent.mouseLocation

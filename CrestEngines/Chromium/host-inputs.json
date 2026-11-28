@@ -554,5 +554,21 @@
   "chrome/browser/webid/federated_identity_api_permission_context.cc": {
     "before": "66f01f7beb77e116332208a03e3ff9cc64da443f4dc5d73412a1934bbcd8fe28",
     "after": "7ae16ab281cc46fb3cfd071e24c9b28bdedb6839c8f60d3cf844ae88440a12c4"
+  },
+  "content/public/browser/media_session.h": {
+    "before": "c39c96539bff355f30b48f46be73e2d941903422891a0b28016fb8a8218b243f",
+    "after": "28c1d4fdd351ab0cb88fcccfec0058e9ecc1f25492367934a390366765a730a2"
+  },
+  "content/browser/media/session/media_session_impl.h": {
+    "before": "134148f2fe0f2c38074d83bb984b3bcf710164b4f7cbd04cfa714d7cfd68a929",
+    "after": "7eb796b6d82a55d7dac4753d8fe8bd736349b34bc35027d1bc0510b2700df06f"
+  },
+  "content/browser/media/session/media_session_impl.cc": {
+    "before": "b80765debf0f920e29d4b18eedd4895b5bd96d90480026664648bf0f5fec5f19",
+    "after": "87cb9d0accd26a360ad39b071417a9217d5f980160df74f0d7582d2104c8e192"
+  },
+  "third_party/blink/renderer/core/html/media/html_video_element.cc": {
+    "before": "6c383bc91e1a529f2ffdd71241720635fd15dda6ade8178b3441e7a0c1d721f9",
+    "after": "160b56ca882a0b6e12e8cb58e594216053ed994c16381e7f6ea85fac6a12a81a"
   }
 }

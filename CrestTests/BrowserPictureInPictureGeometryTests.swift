@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Testing
 
@@ -8,6 +9,55 @@ import Testing
 struct BrowserPictureInPictureGeometryTests {
     private let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
     private let aspect: CGFloat = 16.0 / 9.0
+
+    private final class MagnifyEvent: NSEvent {
+        let amount: CGFloat
+        let gesturePhase: NSEvent.Phase
+
+        init(_ amount: CGFloat, _ phase: NSEvent.Phase) {
+            self.amount = amount
+            gesturePhase = phase
+            super.init()
+        }
+
+        required init?(coder: NSCoder) { nil }
+        override var type: NSEvent.EventType { .magnify }
+        override var phase: NSEvent.Phase { gesturePhase }
+        override var magnification: CGFloat { amount }
+    }
+
+    @Test("The nonactivating panel handles continuous trackpad magnification and cancellation")
+    func trackpadMagnifiesThePanel() throws {
+        let display = try #require(NSScreen.main)
+        let bounds = display.visibleFrame
+        let panel = BrowserPictureInPictureWindow(
+            videoSize: CGSize(width: 16, height: 9),
+            restingFrame: CGRect(x: bounds.midX - 140, y: bounds.midY - 90, width: 280, height: 180),
+            sourceScreen: display, isPlaying: true)
+        defer { panel.close() }
+        let original = panel.frame
+        let contentWidth = panel.videoContainer.frame.width
+        let wasKey = panel.isKeyWindow
+
+        panel.sendEvent(MagnifyEvent(0, .began))
+        panel.sendEvent(MagnifyEvent(0.2, .changed))
+        panel.sendEvent(MagnifyEvent(0.1, .changed))
+        #expect(abs(panel.videoContainer.frame.width - contentWidth * 1.2 * 1.1) <= 1)
+        #expect(abs(panel.frame.midX - original.midX) <= 1)
+        panel.sendEvent(MagnifyEvent(-0.3, .changed))
+        #expect(panel.frame.width < original.width)
+        panel.sendEvent(MagnifyEvent(0, .cancelled))
+        #expect(abs(panel.frame.width - original.width) <= 1)
+
+        panel.sendEvent(MagnifyEvent(0, .began))
+        panel.sendEvent(MagnifyEvent(-0.99, .changed))
+        let atMinimum = panel.frame.width
+        panel.sendEvent(MagnifyEvent(0.1, .changed))
+        panel.sendEvent(MagnifyEvent(0, .ended))
+        #expect(panel.frame.width > atMinimum)
+        #expect(panel.restingFrame == panel.frame)
+        #expect(panel.isKeyWindow == wasKey)
+    }
 
     @Test("Corner resize stops at display edge without pushing the anchored corner")
     func cornerResizeStopsAtDisplayEdge() {

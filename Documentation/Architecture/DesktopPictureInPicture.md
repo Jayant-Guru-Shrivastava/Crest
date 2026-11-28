@@ -3,7 +3,10 @@
 Crest hosts WebKit and Chromium video in the same floating Picture in Picture
 window, with playback, return, settings and close controls. Drag the window
 to place it freely, flick it toward a corner to snap it there, or drag from a
-resize cursor at an edge or corner. For a video with a seekable range, the lower controls skip back or forward
+resize cursor at an edge or corner. Pinching over the player resizes the video
+on its current display, including while another app is active. A player close
+to an edge stays anchored there, and a freely placed player grows or shrinks
+around its center. For a video with a seekable range, the lower controls skip back or forward
 ten seconds or seek when you release the timeline slider. A live stream
 without a seekable range keeps only its playback controls.
 The settings button opens General →
@@ -76,7 +79,11 @@ lifecycle. Locking a protected Space withdraws its pages' pending automatic
 requests. A departing WebKit page enters through Crest's bridge in the page,
 after the player checks below. A departing Chromium page that is playing, and
 not already in Picture in Picture, enters through the `EnterPictureInPicture`
-page request, which asks Chromium's media session to move its video.
+page request. When exactly one video was playing, the request carries that
+player through Chromium's media session even if the player never held audio
+focus. The renderer checks the selected element's PiP support and size.
+A site-defined PiP action takes precedence. A tab that stopped its video as
+it was hidden retains its player identity briefly for that transition.
 
 The Mac app observes app deactivation and macOS desktop departures. Both
 routes ask the originating browser window's page pool to consider the focused
