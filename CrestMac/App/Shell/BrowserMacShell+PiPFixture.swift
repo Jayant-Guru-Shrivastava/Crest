@@ -59,6 +59,13 @@ extension BrowserMacShell {
                         guard NSApp.isActive && window.isOnActiveSpace else { return false }
                         return await script("return "+players+".some(v=>!v.paused&&v.muted&&!v.disablePictureInPicture&&v.currentTime>0.25);") as? Bool == true
                     }
+                    let expected = await script("""
+                        const candidates = Array.from(document.querySelectorAll('video')).filter(v => !v.paused && !v.disablePictureInPicture && v.videoWidth > 0);
+                        const sharp = candidates.find(v => !getComputedStyle(v).filter.includes('blur') && candidates.some(other => other !== v && other.currentSrc === v.currentSrc && getComputedStyle(other).filter.includes('blur')));
+                        globalThis.__crestExpectedNetflixPreview = sharp || (candidates.length === 1 ? candidates[0] : null);
+                        return sharp ? 'foreground of a mirrored trailer' : candidates.length === 1 ? 'single playing trailer' : 'multiple players';
+                        """) as? String ?? "unknown"
+                    record("Netflix source layout on " + mode + " was " + expected)
                     try await Task.sleep(for: .seconds(1))
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
@@ -77,6 +84,10 @@ extension BrowserMacShell {
                         guard await ownsFloatingVideo() else { return false }
                         return NSApp.windows.contains { $0 is BrowserPictureInPictureWindow && $0.isOnActiveSpace && $0.isVisible && $0.occlusionState.contains(.visible) }
                     }
+                    guard await script("const v="+floating+";return !!v && (!globalThis.__crestExpectedNetflixPreview || globalThis.__crestExpectedNetflixPreview===v);") as? Bool == true else {
+                        throw LivePreviewError.timeout("Netflix floated the backdrop copy instead of the foreground trailer on "+mode)
+                    }
+                    record("PiP owns the original Netflix preview the viewer saw on "+mode)
                     let before = await script("const v="+floating+";return v?.currentTime;") as? Double ?? -1
                     try await waitFor("The Netflix preview kept playing in the panel on " + mode) {
                         guard let value = await script("const v="+floating+";return v&&!v.paused ? v.currentTime : -1;") as? Double else { return false }
