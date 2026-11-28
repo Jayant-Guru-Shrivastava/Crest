@@ -78,8 +78,14 @@ extension BrowserMacShell {
             var failures=0
             for mode in ["tab", "app", "desktop"] {
                 var other: NSRunningApplication?
+                var soughtFromPanel = false
                 do {
                     try await prepareSource()
+                    if mode == "desktop" {
+                        _ = await command(page, "document.querySelector('video').controls = false; return true;")
+                        guard await flag("!document.querySelector('video').controls") else { throw FixtureFailure.missingPage }
+                        log("The desktop test uses a muted autoplay preview with no native control bar")
+                    }
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
                     preferences.floatsVideoOnDesktopSwitch = mode == "desktop"
@@ -94,6 +100,7 @@ extension BrowserMacShell {
                         guard context.pages.activeTabID == tab else {throw FixtureFailure.missingPage}
                     }
                     try await verifyPlayback(mode)
+                    soughtFromPanel = true
                     if mode != "tab" {
                         guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
                         log("The destination app stayed in front; the source tab stayed selected")
@@ -109,8 +116,14 @@ extension BrowserMacShell {
                 }
                 context.browser.selectTab(tab)
                 window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)
-                do {try await until("Video is inline after returning to its source") {!(await isFloating())}}
-                catch {failures+=1;log("FAIL redock: \(error)")}
+                do {
+                    try await until("Video is inline after returning to its source") { !(await isFloating()) }
+                    if soughtFromPanel {
+                        try await until("The returned video kept playing from the seek position") {
+                            await flag("!document.querySelector('video').paused && document.querySelector('video').currentTime >= 16.9")
+                        }
+                    }
+                } catch {failures+=1;log("FAIL redock: \(error)")}
                 try await Task.sleep(for:.seconds(2))
             }
             do {
@@ -123,6 +136,14 @@ extension BrowserMacShell {
                 try await Task.sleep(for: .seconds(3))
                 if await isFloating() { throw FixtureFailure.timeout("site opted out of PiP") }
                 log("Crest respected the website's PiP opt-out")
+                context.browser.selectTab(tab)
+                try await until("Source visible after the opt-out check") { context.pages.activeTabID == tab }
+                _ = await command(page, "const v=document.querySelector('video'); v.disablePictureInPicture=false; v.pause(); return true;")
+                try await Task.sleep(for: .seconds(1))
+                _ = context.browser.openNewTab(url: base.appendingPathComponent("blank"))
+                try await Task.sleep(for: .seconds(3))
+                if await isFloating() { throw FixtureFailure.timeout("paused video stayed inline") }
+                log("A video that was already paused stayed inline")
             } catch { failures += 1; log("FAIL opt-out: \(error)") }
             log("DONE failures=\(failures)")
             exit(failures == 0 ? 0 : 1)
