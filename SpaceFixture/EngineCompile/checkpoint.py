@@ -17,13 +17,23 @@ for slot in range(3):
     if src.is_dir():
         subprocess.run(["rsync","-a","--exclude","stats","--exclude","ccache.conf",str(src)+"/",str(cache)+"/"],check=True)
 def entries():
-    return {p.relative_to(cache):p.stat().st_size for p in cache.rglob("*") if p.is_file() and p.name.endswith(("M","R"))}
+    # ccache 4.x shards the digest by its first two hex digits. Current
+    # versions keep bare digest names, while older caches append M or R.
+    digest = re.compile(r"[0-9a-f]{38}(?:[MR])?\Z")
+    return {
+        p.relative_to(cache): p.stat().st_size
+        for p in cache.glob("[0-9a-f]/[0-9a-f]/*")
+        if digest.fullmatch(p.name) and p.is_file()
+    }
+
 initial=entries()
+if not initial:
+    raise SystemExit("No compiler result files were found in the restored caches.")
 print("Restored compiler entries:",len(initial),flush=True)
 proc=subprocess.Popen(["ninja","-C",out,"-j4","chrome"],start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,errors="replace")
 checkpoint=[]
 def limit():
-    deadline=time.monotonic()+260*60
+    deadline=time.monotonic()+272*60
     while proc.poll() is None:
         if time.monotonic()>=deadline or shutil.disk_usage(out).free<14*2**30:
             checkpoint.append(True)
@@ -42,8 +52,10 @@ with open(os.environ['GITHUB_OUTPUT'],'a') as f:print('built='+str(built).lower(
 if not built:
     delta=Path('/Users/runner/crest-pip-linkdelta')
     delta.mkdir(exist_ok=True)
-    new=[(p,size) for p,size in entries().items() if p not in initial or (p.name.endswith('M') and size!=initial[p])]
-    new.sort(key=lambda item:(not item[0].name.endswith('M'),-(cache/item[0]).stat().st_mtime))
+    new=[(p,size) for p,size in entries().items() if initial.get(p)!=size]
+    new.sort(key=lambda item:-(cache/item[0]).stat().st_mtime)
+    if not new:
+        raise SystemExit("The checkpoint saved no new compiler objects.")
     used=0
     for p,size in new:
         if used+size>2_250_000_000:continue

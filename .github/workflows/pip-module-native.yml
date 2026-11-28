@@ -17,33 +17,7 @@ env:
   CCACHE_EXTRAFILES: /Users/runner/crest-pip-native/compile-inputs.txt
 
 jobs:
-  warm:
-    runs-on: macos-26
-    timeout-minutes: 325
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0,1,2]
-    env:
-      CCACHE_DIR: /Users/runner/crest-pip-shards/${{ matrix.part }}
-      CCACHE_MAXSIZE: 2200M
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: {persist-credentials: false}
-      - name: Prepare the pinned engine and host
-        env:
-          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
-        run: SpaceFixture/EngineCompile/prepare.sh
-      - name: Compile this part of the Chromium graph
-        run: python3 -u SpaceFixture/EngineCompile/shard.py /Users/runner/crest-pip-native/src/out/CrestBaseline ${{ matrix.part }} 3
-      - name: Inspect compiler cache
-        run: ccache --show-stats -v
-      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
-        with:
-          path: /Users/runner/crest-pip-shards/${{ matrix.part }}
-          key: pip-resume-${{ github.run_id }}-${{ matrix.part }}-${{ github.run_attempt }}
   checkpoint:
-    needs: warm
     runs-on: macos-26
     timeout-minutes: 335
     outputs:
@@ -61,18 +35,18 @@ jobs:
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/0
-          key: pip-resume-${{ github.run_id }}-0-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-0-
+          key: pip-resume-46148022172-0-1
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/1
-          key: pip-resume-${{ github.run_id }}-1-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-1-
+          key: pip-resume-46148022172-1-1
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/2
-          key: pip-resume-${{ github.run_id }}-2-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-2-
+          key: pip-resume-46148022172-2-1
+          fail-on-cache-miss: true
       - id: compile
         name: Compile the remaining graph or retain another verified checkpoint
         run: python3 -u SpaceFixture/EngineCompile/checkpoint.py
@@ -92,7 +66,7 @@ jobs:
           path: /Users/runner/crest-pip-linkdelta
           key: pip-resume-${{ github.run_id }}-linkdelta-${{ github.run_attempt }}
   assemble:
-    needs: [warm, checkpoint]
+    needs: checkpoint
     if: needs.checkpoint.outputs.built != 'true'
     runs-on: macos-26
     timeout-minutes: 360
@@ -109,18 +83,18 @@ jobs:
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/0
-          key: pip-resume-${{ github.run_id }}-0-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-0-
+          key: pip-resume-46148022172-0-1
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/1
-          key: pip-resume-${{ github.run_id }}-1-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-1-
+          key: pip-resume-46148022172-1-1
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-shards/2
-          key: pip-resume-${{ github.run_id }}-2-${{ github.run_attempt }}
-          restore-keys: pip-resume-${{ github.run_id }}-2-
+          key: pip-resume-46148022172-2-1
+          fail-on-cache-miss: true
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
           path: /Users/runner/crest-pip-linkdelta
