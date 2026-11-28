@@ -95,6 +95,7 @@ extension BrowserMacShell {
                 \nreturn JSON.stringify({ready:globalThis.__crestPictureInPicture?.snapshot(),visibility:document.visibilityState,
                   players:Array.from(document.querySelectorAll('video')).map(v=>({playing:!v.paused,muted:v.muted,allowed:!v.disablePictureInPicture,
                   supports:v.webkitSupportsPresentationMode?.('picture-in-picture'),decorative:isDecorative(v),controls:hasPlayerControls(v,false,true),
+                  actions:(()=>{let e=v;for(let i=0;i<6&&e;i++,e=e.parentElement){const bs=Array.from(e.querySelectorAll('button,[role=button]')).map(b=>(b.getAttribute('aria-label')||b.textContent||'').trim()).filter(n=>/^(play|pause|replay|unmute|mute|sound|volume|audio)\\b/i.test(n)).slice(0,4);if(bs.length)return bs}return []})(),
                   box:[v.getBoundingClientRect().x,v.getBoundingClientRect().y,v.getBoundingClientRect().width,v.getBoundingClientRect().height].map(Math.round)}))});
                 """
                 return (try? await web.callAsyncJavaScript(body,arguments:[:],in:nil,contentWorld:BrowserPictureInPictureContentBridge.contentWorld)) as? String ?? "No snapshot"
