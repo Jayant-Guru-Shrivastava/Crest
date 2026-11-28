@@ -116,7 +116,10 @@ extension BrowserMacShell {
                 let global=panel.convertPoint(toScreen:start)
                 let work=screen.visibleFrame
                 let shift: CGFloat = resize ? (before.minX-work.minX>90 ? -64 : 48) : (before.midX>work.midX ? -84 : 84)
-                let dest=NSPoint(x:global.x+shift,y:global.y+(resize ? 0 : 16))
+                let otherDisplay = resize ? nil : NSScreen.screens.first { $0 != screen }
+                let dest = otherDisplay.map { NSPoint(x:$0.visibleFrame.midX,y:$0.visibleFrame.midY) }
+                    ?? NSPoint(x:global.x+shift,y:global.y+(resize ? 0 : 16))
+                let sourceDisplay = window.screen
                 @MainActor func warp(_ pos:NSPoint) -> Bool {
                     CGWarpMouseCursorPosition(CGPoint(x:pos.x,y:main.frame.maxY-pos.y)) == .success
                 }
@@ -143,6 +146,13 @@ extension BrowserMacShell {
                 } else {
                     guard hypot(after.minX-before.minX,after.minY-before.minY)>30,!NSApp.isActive else {throw FixtureFailure.timeout("moving the background panel freely")}
                     log("The panel moved to an interior position while the other app stayed active")
+                    if let otherDisplay {
+                        guard panel.screen == otherDisplay, window.screen == sourceDisplay,
+                            after.midX > otherDisplay.visibleFrame.minX + 60,
+                            after.midX < otherDisplay.visibleFrame.maxX - 60
+                        else { throw FixtureFailure.timeout("crossing displays independently of the browsing window") }
+                        log("Hardware display check: player moved from \(screen.localizedName) to \(otherDisplay.localizedName) while the source stayed on \(sourceDisplay?.localizedName ?? "its display")")
+                    }
                 }
             }
             @MainActor func companion(_ name: String) async throws -> NSRunningApplication {
