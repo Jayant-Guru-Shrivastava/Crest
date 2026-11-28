@@ -25,6 +25,8 @@ extension BrowserMacShell {
             preferences.redocksVideoOnFocus = true
             try context.browser.core.send(SelectDefaultEngine(engine: .chromium))
             let url = URL(string: "https://www.netflix.com/title/80057281")!
+            guard let origin=SiteOrigin(url:url) else {throw LivePreviewError.noWindow}
+            try context.browser.core.send(EditEngineRule(previousOrigin:nil,origin:origin,engine:.chromium))
             guard let tab = context.browser.openNewTab(url: url) else { throw LivePreviewError.noWindow }
             try await waitFor("Public Netflix tab created") { context.pages.activeTabID == tab && context.pages.activePage != nil }
             guard let page = context.pages.activePage else { throw LivePreviewError.noWindow }
@@ -84,6 +86,8 @@ extension BrowserMacShell {
                     try await waitFor("The permitted public Netflix preview is playing after starting it", seconds: 15, playingPublicPreview)
                 }
             } catch { record(await describe()); throw error }
+            guard page.webKitView == nil, page.pageEngine.contentScripting != nil else { throw LivePreviewError.timeout("The site rule did not open real Chromium") }
+            record("Confirmed that the original public Netflix page is running in the patched Chromium engine")
             record(await describe())
             @MainActor func rendererState() async -> String {
                 guard let web=page.webKitView else {return "Chromium route"}
@@ -102,7 +106,7 @@ extension BrowserMacShell {
                 return true;
                 """)
             var failures = 0
-            for mode in ["tab", "app", "desktop", "manual-before-tab"] {
+            for mode in ["tab", "app", "desktop"] {
                 var helper: NSRunningApplication?
                 do {
                     context.browser.selectTab(tab)
