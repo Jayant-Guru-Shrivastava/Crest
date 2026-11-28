@@ -20,7 +20,7 @@ jobs:
         run: |
           set -eu
           command -v xcodegen >/dev/null || brew install xcodegen
-          gh run download 46106037674 -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$RUNNER_TEMP/host-core"
+          gh run download 46108197865 -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$RUNNER_TEMP/host-core"
           ditto -x -k "$RUNNER_TEMP/host-core/pip-products.zip" "$RUNNER_TEMP/host-core"
           xcodegen generate
           xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \

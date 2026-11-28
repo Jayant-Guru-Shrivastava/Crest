@@ -91,7 +91,8 @@ extension BrowserMacShell {
                 let ratio=width/panel.videoContainer.bounds.height
                 let wasActive=NSApp.isActive
                 panel.sendEvent(FixturePinch(0,.began))
-                panel.sendEvent(FixturePinch(0.2,.changed))
+                guard let surface=panel.contentView else { throw FixtureFailure.missingWindow }
+                surface.magnify(with: FixturePinch(0.2,.changed))
                 panel.sendEvent(FixturePinch(0.1,.changed))
                 let grown=panel.videoContainer.bounds.size
                 panel.sendEvent(FixturePinch(-0.3,.changed))
@@ -188,7 +189,7 @@ extension BrowserMacShell {
                     try await verifyPlayback(mode)
                     soughtFromPanel = true
                     if mode == "tab", !checkedEdge { try await checkPanelGesture(resize:true); checkedEdge=true }
-                    if mode == "app", !checkedBackgroundDrag { try await checkPanelGesture(resize:false); checkedBackgroundDrag=true }
+                    if mode == "app", !checkedBackgroundDrag || NSScreen.screens.count>1 { try await checkPanelGesture(resize:false); checkedBackgroundDrag=true }
                     if mode != "tab" {
                         try await verifyPinch(mode)
                         guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
