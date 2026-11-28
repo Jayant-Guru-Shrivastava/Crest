@@ -1,0 +1,13 @@
+name: Run Crest's contribution checks against the PiP feature
+on:
+  push:
+    branches: [test/pip-contribution-checks]
+
+permissions:
+  contents: read
+
+jobs:
+  build-crest:
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_sha: 6fde5a7b30c09e24651796a9711a7021c3273b43
