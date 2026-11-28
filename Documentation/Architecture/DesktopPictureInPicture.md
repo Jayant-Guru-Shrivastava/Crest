@@ -148,6 +148,12 @@ Returning during entry cancels the matching request and returns a late
 presentation inline. Automatic cancellation never targets an unrelated
 manually entered session.
 
+WebKit can pause a muted preview as its source becomes hidden during a macOS
+Space switch. For that transition, Crest briefly remembers the exact media
+that was playing and resumes it once its floating presentation opens. Pausing
+the video while it is visible, replacing its media, or opting out clears its
+eligibility.
+
 An active or pending PiP presentation protects the source page from automatic
 unloading, including when playback is paused. The original WKWebView and
 media pipeline remain alive while its view is detached. Closing, explicitly
@@ -179,8 +185,10 @@ Automatic entry requires all of the following:
 Muted playback and looping alone do not disqualify a real player. A lone
 "pause background animation" button does not qualify decoration. Auto-hidden
 custom controls are allowed, while controls removed with `display:none` are
-excluded. A bounded media set is updated from DOM and playback events, with
-coalesced state reports rather than periodic full-document polling.
+excluded. If a trailer also plays as an overlapping backdrop, WebKit uses the
+foreground copy for playback and seeking. A bounded media set is updated from
+DOM and playback events, with coalesced state reports rather than periodic
+full-document polling.
 
 Parents propagate iframe eligibility across frame boundaries. Each hop checks
 the sender's Window identity, so a cross-origin player can account for its
