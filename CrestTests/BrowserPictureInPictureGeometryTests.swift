@@ -40,7 +40,8 @@ struct BrowserPictureInPictureGeometryTests {
         let wasKey = panel.isKeyWindow
 
         panel.sendEvent(MagnifyEvent(0, .began))
-        panel.sendEvent(MagnifyEvent(0.2, .changed))
+        let surface = try #require(panel.contentView)
+        surface.magnify(with: MagnifyEvent(0.2, .changed))
         panel.sendEvent(MagnifyEvent(0.1, .changed))
         #expect(abs(panel.videoContainer.frame.width - contentWidth * 1.2 * 1.1) <= 1)
         #expect(abs(panel.frame.midX - original.midX) <= 1)
