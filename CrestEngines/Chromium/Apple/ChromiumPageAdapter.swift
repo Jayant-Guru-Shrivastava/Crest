@@ -214,7 +214,7 @@
 
         func beginAutomaticPictureInPicture(completion: @escaping @MainActor (Bool) -> Void) {
             let sent = page.enterPictureInPicture()
-            if ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] != nil { print("PIP_TRACE native media request accepted=\(sent)") }
+            if ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] != nil { print("PIP_TRACE \(Int(Date().timeIntervalSince1970 * 1000)) native media request accepted=\(sent)") }
             guard sent else {
                 DiagnosticLog.pages.notice("Chromium page \(page.id) plays no video to float in Picture in Picture")
                 completion(false)

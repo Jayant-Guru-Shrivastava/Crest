@@ -23,7 +23,7 @@ const server=http.createServer((req,res)=>{
   const root = ${u.searchParams.has('shadow')?'player.attachShadow({mode:"open"})':'player'};const video=document.createElement('video');video.id='study';video.autoplay=true;video.loop=true;video.muted=true;video.playsInline=true;video.controls=${!!controls};video.src='/clip.mp4';root.append(video);
   const decoy=document.createElement('video');decoy.id='decoy';decoy.preload='metadata';decoy.muted=true;decoy.src=video.src;decoy.hidden=true;document.body.append(decoy);
   window.testVideo=video;window.decoy=decoy;
-  const report=(event)=>fetch('/event',{method:'POST',body:JSON.stringify({event,time:video.currentTime,other:decoy.currentTime,paused:video.paused,visible:document.visibilityState,pip:!!document.pictureInPictureElement,agent:navigator.userAgent.slice(-65)})}).catch(()=>{});
+  const report=(event)=>fetch('/event',{method:'POST',body:JSON.stringify({event,observed:Math.round(performance.timeOrigin+performance.now()),time:video.currentTime,other:decoy.currentTime,paused:video.paused,visible:document.visibilityState,pip:!!document.pictureInPictureElement,agent:navigator.userAgent.slice(-65)})}).catch(()=>{});
   for(const type of ['playing','pause','seeked','enterpictureinpicture','leavepictureinpicture','webkitpresentationmodechanged'])video.addEventListener(type,()=>report(type));
   video.addEventListener('timeupdate',()=>{time.textContent=video.currentTime.toFixed(1)+' s'});
   document.addEventListener('visibilitychange',()=>report('visibility'));

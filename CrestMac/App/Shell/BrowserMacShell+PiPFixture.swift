@@ -200,6 +200,7 @@ extension BrowserMacShell {
                         guard await flag("!document.querySelector('video').controls") else { throw FixtureFailure.missingPage }
                         log("The desktop test uses a muted autoplay preview with no native control bar")
                     }
+                    print("PIP_TRACE \(Int(Date().timeIntervalSince1970 * 1000)) Switch starts \(mode)")
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
                     preferences.floatsVideoOnDesktopSwitch = mode == "desktop" || mode == "swipe" || mode == "fullscreen-source"

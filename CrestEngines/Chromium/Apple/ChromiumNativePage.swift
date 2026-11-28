@@ -322,6 +322,9 @@
             guard created, isShown else { return }
             isShown = false
             DiagnosticLog.pages.notice("Chromium page \(pageID) hides")
+            if ProcessInfo.processInfo.environment["CREST_PIP_ACCEPTANCE_DIR"] != nil {
+                print("PIP_TRACE \(Int(Date().timeIntervalSince1970 * 1000)) Explicit HidePage")
+            }
             pages?.request(HidePage(pageID: pageID))
             observer(BrowserPageLeftScreen())
         }
