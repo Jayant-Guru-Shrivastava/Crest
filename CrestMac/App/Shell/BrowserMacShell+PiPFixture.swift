@@ -73,12 +73,51 @@ extension BrowserMacShell {
                 else { throw FixtureFailure.missingPage }
                 log(name + " sought the floating video without moving the other element")
             }
+            @MainActor func checkPanelGesture(resize: Bool) async throws {
+                guard let panel=NSApp.windows.compactMap({ $0 as? BrowserPictureInPictureWindow }).first(where: { $0.isVisible }),
+                    let surface=panel.contentView, let screen=panel.screen, let main=NSScreen.screens.first
+                else { throw FixtureFailure.missingWindow }
+                let before=panel.frame
+                let start=NSPoint(x:resize ? 2 : before.width/2, y:before.height/2)
+                let global=panel.convertPoint(toScreen:start)
+                let work=screen.visibleFrame
+                let shift: CGFloat = resize ? (before.minX-work.minX>90 ? -64 : 48) : (before.midX>work.midX ? -84 : 84)
+                let dest=NSPoint(x:global.x+shift,y:global.y+(resize ? 0 : 16))
+                func warp(_ pos:NSPoint) -> Bool {
+                    CGWarpMouseCursorPosition(CGPoint(x:pos.x,y:main.frame.maxY-pos.y)) == .success
+                }
+                func event(_ type:NSEvent.EventType, _ pos:NSPoint) -> NSEvent? {
+                    NSEvent.mouseEvent(with:type, location:panel.convertPoint(fromScreen:pos), modifierFlags:[],
+                        timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:panel.windowNumber,
+                        context:nil,eventNumber:0,clickCount:1,pressure:1)
+                }
+                let originalCursor=NSEvent.mouseLocation
+                defer { _=warp(originalCursor) }
+                guard warp(global), let down=event(.leftMouseDown,global) else {throw FixtureFailure.missingWindow}
+                surface.mouseDown(with:down)
+                try await Task.sleep(for:.milliseconds(60))
+                guard warp(dest), let drag=event(.leftMouseDragged,dest) else {throw FixtureFailure.missingWindow}
+                surface.mouseDragged(with:drag)
+                try await Task.sleep(for:.milliseconds(160))
+                guard let up=event(.leftMouseUp,dest) else {throw FixtureFailure.missingWindow}
+                surface.mouseUp(with:up)
+                try await Task.sleep(for:.milliseconds(300))
+                let after=panel.frame
+                if resize {
+                    guard abs(after.width-before.width)>24,abs(after.height-before.height)>8 else {throw FixtureFailure.timeout("resizing the panel from its edge")}
+                    log("An edge drag resized the actual video panel from \(Int(before.width))×\(Int(before.height)) to \(Int(after.width))×\(Int(after.height))")
+                } else {
+                    guard hypot(after.minX-before.minX,after.minY-before.minY)>30,!NSApp.isActive else {throw FixtureFailure.timeout("moving the background panel freely")}
+                    log("The panel moved to an interior position while the other app stayed active")
+                }
+            }
             @MainActor func companion(_ name: String) async throws -> NSRunningApplication {
                 let settings = NSWorkspace.OpenConfiguration()
                 settings.activates = true; settings.addsToRecentItems = false
                 return try await NSWorkspace.shared.openApplication(at:root.appendingPathComponent(name+".app"),configuration:settings)
             }
             var failures=0
+            var checkedEdge=false, checkedBackgroundDrag=false
             for mode in ["tab", "app", "desktop", "tab", "app", "desktop"] {
                 var other: NSRunningApplication?
                 var soughtFromPanel = false
@@ -104,6 +143,8 @@ extension BrowserMacShell {
                     }
                     try await verifyPlayback(mode)
                     soughtFromPanel = true
+                    if mode == "tab", !checkedEdge { try await checkPanelGesture(resize:true); checkedEdge=true }
+                    if mode == "app", !checkedBackgroundDrag { try await checkPanelGesture(resize:false); checkedBackgroundDrag=true }
                     if mode != "tab" {
                         guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
                         log("The destination app stayed in front; the source tab stayed selected")
