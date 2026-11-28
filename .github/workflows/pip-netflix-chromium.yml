@@ -13,6 +13,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       ready: ${{ steps.watch.outputs.ready }}
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -27,6 +28,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     outputs:
       ready: ${{ steps.watch.outputs.ready }}
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
@@ -39,10 +41,13 @@ jobs:
     timeout-minutes: 345
     env:
       GH_TOKEN: ${{ github.token }}
+    outputs:
+      engine: ${{ steps.watch.outputs.engine }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {persist-credentials: false}
-      - run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
   browser:
     needs: [first-wait, second-wait, third-wait]
     if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.outputs.ready == 'true' || needs.third-wait.result == 'success')
@@ -50,7 +55,7 @@ jobs:
     timeout-minutes: 40
     env:
       HOST_RUN: '46106037674'
-      ENGINE_RUN: '46125182837'
+      ENGINE_RUN: ${{ needs.first-wait.outputs.engine || needs.second-wait.outputs.engine || needs.third-wait.outputs.engine }}
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
