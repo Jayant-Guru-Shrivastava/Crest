@@ -3,7 +3,10 @@
 Crest hosts WebKit and Chromium video in the same floating Picture in Picture
 window, with playback, return, settings and close controls. Drag the window
 to place it freely, flick it toward a corner to snap it there, or drag from a
-resize cursor at an edge or corner. For a video with a seekable range, the lower controls skip back or forward
+resize cursor at an edge or corner. Pinching over the player resizes the video
+on its current display, including while another app is active. A player close
+to an edge stays anchored there, and a freely placed player grows or shrinks
+around its center. For a video with a seekable range, the lower controls skip back or forward
 ten seconds or seek when you release the timeline slider. A live stream
 without a seekable range keeps only its playback controls.
 The settings button opens General →
