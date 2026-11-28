@@ -1,0 +1,37 @@
+name: Exercise PiP across real macOS desktops
+on:
+  push:
+    branches: [test/pip-space-check]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run the native desktop and app departure paths
+        env:
+          CREST_ISOLATED_SESSION: "1"
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/desktop-fixture"
+          mkdir -p "$fixture"
+          awk '/^enum BrowserMediaPlayerPolicyScript /{found=1} found' CrestShared/Infrastructure/WebKit/MediaSessions/MediaSessionContentBridge.swift > "$fixture/Policy.swift"
+          xcrun swiftc -swift-version 6 -parse-as-library CrestMac/App/Shell/BrowserMacPictureInPictureActivity.swift CrestMac/Infrastructure/WebKit/PictureInPicture/*.swift CrestMac/Infrastructure/Pages/PictureInPicture/BrowserPictureInPictureTimeline.swift "$fixture/Policy.swift" SpaceFixture/Probe.swift -o "$fixture/probe"
+          for app in Source Other; do
+            mkdir -p "$fixture/$app.app/Contents/MacOS"
+            cp "$fixture/probe" "$fixture/$app.app/Contents/MacOS/probe"
+            plutil -create xml1 "$fixture/$app.app/Contents/Info.plist"
+            plutil -insert CFBundleIdentifier -string "local.crest.desktoptest.$app" "$fixture/$app.app/Contents/Info.plist"
+            plutil -insert CFBundleName -string "$app" "$fixture/$app.app/Contents/Info.plist"
+            plutil -insert CFBundleExecutable -string probe "$fixture/$app.app/Contents/Info.plist"
+            plutil -insert CFBundlePackageType -string APPL "$fixture/$app.app/Contents/Info.plist"
+            codesign --force --sign - "$fixture/$app.app"
+          done
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          ffmpeg -nostdin -loglevel error -f lavfi -i 'color=size=480x270:rate=8:color=blue' -t 35 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$fixture/clip.mp4"
+          echo '<main><video autoplay muted loop playsinline width="480" height="270" src="clip.mp4"></video><button>Pause preview</button><button>Unmute</button></main>' > "$fixture/clip.html"
+          "$fixture/Source.app/Contents/MacOS/probe" "$fixture"
