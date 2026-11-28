@@ -76,7 +76,11 @@ lifecycle. Locking a protected Space withdraws its pages' pending automatic
 requests. A departing WebKit page enters through Crest's bridge in the page,
 after the player checks below. A departing Chromium page that is playing, and
 not already in Picture in Picture, enters through the `EnterPictureInPicture`
-page request, which asks Chromium's media session to move its video.
+page request. When exactly one video was playing, the request carries that
+player through Chromium's media session even if the player never held audio
+focus. The renderer checks the selected element's PiP support and size.
+A site-defined PiP action takes precedence. A tab that stopped its video as
+it was hidden retains its player identity briefly for that transition.
 
 The Mac app observes app deactivation and macOS desktop departures. Both
 routes ask the originating browser window's page pool to consider the focused

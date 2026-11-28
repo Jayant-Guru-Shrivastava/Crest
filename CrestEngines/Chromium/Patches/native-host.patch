@@ -3872,3 +3872,101 @@
  
    const GURL rp_embedder_url = relying_party_embedder.GetURL();
  
+--- a/content/public/browser/media_session.h
++++ b/content/public/browser/media_session.h
+@@ -15,6 +15,7 @@
+ namespace content {
+ 
+ class BrowserContext;
++struct MediaPlayerId;
+ class MediaSessionPlayerObserver;
+ class RenderFrameHost;
+ class WebContents;
+@@ -186,6 +187,13 @@
+   // Enter picture-in-picture.
+   void EnterPictureInPicture() override = 0;
+ 
++  // Lets an embedder float the video it saw playing when its page was
++  // hidden, even if the video never requested audio focus. A site's own
++  // picture-in-picture action still takes precedence.
++  virtual bool EnterPictureInPictureForVideo(const MediaPlayerId& video) {
++    return false;
++  }
++
+   // Exit picture-in-picture.
+   void ExitPictureInPicture() override = 0;
+ 
+--- a/content/browser/media/session/media_session_impl.h
++++ b/content/browser/media/session/media_session_impl.h
+@@ -286,6 +286,7 @@
+ 
+   // Enter picture-in-picture.
+   void EnterPictureInPicture() override;
++  bool EnterPictureInPictureForVideo(const MediaPlayerId& video) override;
+ 
+   // Exit picture-in-picture.
+   void ExitPictureInPicture() override;
+--- a/content/browser/media/session/media_session_impl.cc
++++ b/content/browser/media/session/media_session_impl.cc
+@@ -17,6 +17,7 @@
+ #include "components/url_formatter/url_formatter.h"
+ #include "content/browser/back_forward_cache/back_forward_cache_disable.h"
+ #include "content/browser/back_forward_cache/back_forward_cache_impl.h"
++#include "content/browser/media/media_web_contents_observer.h"
+ #include "content/browser/media/session/audio_focus_delegate.h"
+ #include "content/browser/media/session/media_players_callback_aggregator.h"
+ #include "content/browser/media/session/media_session_controller.h"
+@@ -24,6 +25,7 @@
+ #include "content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.h"
+ #include "content/browser/web_contents/web_contents_impl.h"
+ #include "content/public/browser/browser_context.h"
++#include "content/public/browser/media_player_id.h"
+ #include "content/public/browser/media_session.h"
+ #include "content/public/browser/media_session_client.h"
+ #include "content/public/browser/media_session_player_observer.h"
+@@ -1331,6 +1333,30 @@
+     it.first.observer->OnSeekTo(it.first.player_id, seek_time);
+ }
+ 
++bool MediaSessionImpl::EnterPictureInPictureForVideo(
++    const MediaPlayerId& video) {
++  RenderFrameHost* frame = RenderFrameHost::FromID(video.frame_routing_id);
++  if (!frame || !frame->IsActive() || !frame->IsRenderFrameLive() ||
++      WebContents::FromRenderFrameHost(frame) != web_contents()) {
++    return false;
++  }
++  auto* media = static_cast<WebContentsImpl*>(web_contents())
++                    ->media_web_contents_observer();
++  if (!media->IsMediaPlayerRemoteAvailable(video)) {
++    return false;
++  }
++  if (ShouldRouteAction(
++          media_session::mojom::MediaSessionAction::kEnterPictureInPicture)) {
++    EnterPictureInPicture();
++    return true;
++  }
++
++  // The renderer rechecks PiP support and size on this exact element.
++  media->GetMediaPlayerRemote(video)->RequestEnterPictureInPicture(
++      gfx::Size(160, 90));
++  return true;
++}
++
+ void MediaSessionImpl::EnterPictureInPicture() {
+   if (ShouldRouteAction(
+           media_session::mojom::MediaSessionAction::kEnterPictureInPicture)) {
+--- a/third_party/blink/renderer/core/html/media/html_video_element.cc
++++ b/third_party/blink/renderer/core/html/media/html_video_element.cc
+@@ -736,6 +736,12 @@
+ 
+ void HTMLVideoElement::RequestEnterPictureInPicture(
+     const std::optional<gfx::Size>& min_size) {
++  // Size-constrained requests come from automatic browser presentation.
++  // A page can opt out or remove the video after the browser selected it.
++  if (min_size && (!isConnected() || !SupportsPictureInPicture())) {
++    return;
++  }
++
+   bool meets_constraint =
+       MeetsRequestEnterPictureInPictureSizeConstraint(min_size);
+ 
