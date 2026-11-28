@@ -14,7 +14,7 @@ const server=http.createServer((req,res)=>{
     res.writeHead(match?206:200,h);if(req.method==='HEAD')res.end(); else createReadStream(file,{start,end}).pipe(res);return;
   }
   if(u.pathname==='/event'){
-    if(req.method==='POST'){let body='';req.on('data',c=>{if(body.length<4096)body+=c});req.on('end',()=>{try{const v=JSON.parse(body);appendFileSync(log,JSON.stringify(v)+'\n')}catch{}res.writeHead(204).end()})}else res.writeHead(405).end();return
+    if(req.method==='POST'){let body='';req.on('data',c=>{if(body.length<4096)body+=c});req.on('end',()=>{try{const v=JSON.parse(body);appendFileSync(log,JSON.stringify({...v,at:Date.now()})+'\n')}catch{}res.writeHead(204).end()})}else res.writeHead(405).end();return
   }
   if(u.pathname==='/blank'){res.end('<title>Reading tab</title><h1>Reading tab</h1>');return}
   if(u.pathname==='/embed'){res.setHeader('Content-Type','text/html');res.end('<title>Embedded video</title><iframe width="720" height="460" allow="autoplay; picture-in-picture" src="http://localhost:'+server.address().port+'/video?shadow=1"></iframe>');return}
