@@ -1,5 +1,5 @@
 """Select disjoint Chromium compilation units for a bounded fallback CI run."""
-import hashlib, os, re, subprocess, sys, shutil, signal, threading, time
+import os, re, subprocess, sys, shutil, signal, threading, time
 from pathlib import Path
 out=Path(sys.argv[1]); slot=int(sys.argv[2]);total=int(sys.argv[3])
 if not 0<=slot<total:raise ValueError('shard outside matrix')
@@ -8,7 +8,15 @@ if not 0<=slot<total:raise ValueError('shard outside matrix')
 raw=subprocess.check_output(['ninja','-C',str(out),'-t','inputs','-0','-E','chrome'])
 targets={os.fsdecode(path) for path in raw.split(b'\0') if path.startswith(b'obj/') and path.endswith(b'.o')}
 if len(targets)<10000:raise SystemExit(f'Expected Chromium object inputs, found {len(targets)}')
-shard=sorted(t for t in targets if int.from_bytes(hashlib.sha256(os.fsencode(t)).digest()[:8],'big')%total==slot)
+if total != 3:
+    raise ValueError("The browser, renderer, and remaining dependencies are three build groups.")
+def group(path):
+    if path.startswith(("obj/chrome/", "obj/components/", "obj/extensions/")):
+        return 0
+    if path.startswith(("obj/third_party/blink/", "obj/content/", "obj/v8/", "obj/third_party/v8/")):
+        return 1
+    return 2
+shard=sorted(path for path in targets if group(path)==slot)
 ninja=out/f'pip-shard-{slot}.ninja'
 with ninja.open('w',encoding='utf-8',errors='surrogateescape') as f:
  f.write('include build.ninja\n\nbuild pip-cache-shard: phony')

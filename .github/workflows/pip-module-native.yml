@@ -1,0 +1,151 @@
+name: Build reusable Chromium output with Clang modules enabled
+on:
+  push:
+    branches: [test/pip-module-cache-native]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  CREST_ISOLATED_SESSION: '1'
+  CCACHE_COMPILERCHECK: content
+  CCACHE_BASEDIR: /Users/runner/crest-pip-native
+  CCACHE_DEPEND: 'true'
+  CCACHE_SLOPPINESS: modules
+  CCACHE_EXTRAFILES: /Users/runner/crest-pip-native/compile-inputs.txt
+
+jobs:
+  warm:
+    runs-on: macos-26
+    timeout-minutes: 325
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2]
+    env:
+      CCACHE_DIR: /Users/runner/crest-pip-shards/${{ matrix.part }}
+      CCACHE_MAXSIZE: 2200M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the pinned engine and host
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - name: Compile this part of the Chromium graph
+        run: python3 -u SpaceFixture/EngineCompile/shard.py /Users/runner/crest-pip-native/src/out/CrestBaseline ${{ matrix.part }} 3
+      - name: Inspect compiler cache
+        run: ccache --show-stats -v
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/${{ matrix.part }}
+          key: pip-resume-${{ github.run_id }}-${{ matrix.part }}-${{ github.run_attempt }}
+  checkpoint:
+    needs: warm
+    runs-on: macos-26
+    timeout-minutes: 335
+    outputs:
+      built: ${{ steps.compile.outputs.built }}
+    env:
+      CCACHE_DIR: /Users/runner/crest-pip-combined-cache
+      CCACHE_MAXSIZE: 8G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the same source and compilation flags
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/0
+          key: pip-resume-${{ github.run_id }}-0-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-0-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/1
+          key: pip-resume-${{ github.run_id }}-1-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-1-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/2
+          key: pip-resume-${{ github.run_id }}-2-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-2-
+      - id: compile
+        name: Compile the remaining graph or retain another verified checkpoint
+        run: python3 -u SpaceFixture/EngineCompile/checkpoint.py
+      - name: Package the completed native engine
+        if: steps.compile.outputs.built == 'true'
+        run: bash SpaceFixture/EngineCompile/package-verified.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.compile.outputs.built == 'true'
+        with:
+          name: crest-pip-engine-arm64
+          path: ${{ runner.temp }}/crest-pip-arm64.zip
+          retention-days: 1
+          compression-level: 0
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        if: steps.compile.outputs.built != 'true'
+        with:
+          path: /Users/runner/crest-pip-linkdelta
+          key: pip-resume-${{ github.run_id }}-linkdelta-${{ github.run_attempt }}
+  assemble:
+    needs: [warm, checkpoint]
+    if: needs.checkpoint.outputs.built != 'true'
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: /Users/runner/crest-pip-combined-cache
+      CCACHE_MAXSIZE: 8G
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - name: Prepare the same source and compilation flags
+        env:
+          CREST_PIP_RUNNER_KIND: ${{ runner.environment }}
+        run: SpaceFixture/EngineCompile/prepare.sh
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/0
+          key: pip-resume-${{ github.run_id }}-0-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-0-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/1
+          key: pip-resume-${{ github.run_id }}-1-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-1-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-shards/2
+          key: pip-resume-${{ github.run_id }}-2-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-2-
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: /Users/runner/crest-pip-linkdelta
+          key: pip-resume-${{ github.run_id }}-linkdelta-${{ github.run_attempt }}
+          restore-keys: pip-resume-${{ github.run_id }}-linkdelta-
+      - name: Build and link with the compiled pieces
+        run: |
+          set -euo pipefail
+          mkdir -p "$CCACHE_DIR"
+          for index in 0 1 2; do
+            if test -d "/Users/runner/crest-pip-shards/$index"; then
+              rsync -a --exclude stats --exclude ccache.conf "/Users/runner/crest-pip-shards/$index/" "$CCACHE_DIR/"
+            fi
+          done
+          if test -d /Users/runner/crest-pip-linkdelta; then
+            rsync -a /Users/runner/crest-pip-linkdelta/ "$CCACHE_DIR/"
+          fi
+          export CCACHE_READONLY=true
+          src=/Users/runner/crest-pip-native/src
+          python3 -u Scripts/control-plane/build-chromium-baseline.py --source "$src" --ninja "$(command -v ninja)" --jobs 4 --min-free-gib 15 |
+            awk '!/^\[[0-9]+\/[0-9]+\]/ || NR%300 == 0 {print; fflush()}'
+          bash SpaceFixture/EngineCompile/package-verified.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: crest-pip-engine-arm64
+          path: ${{ runner.temp }}/crest-pip-arm64.zip
+          retention-days: 1
+          compression-level: 0

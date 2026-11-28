@@ -37,3 +37,16 @@ assert n==1
 p.write_text(raw.rstrip()+'\ncc_wrapper = "ccache"\n')
 PY
 (cd "$root/src" && out/CrestBaseline/gn gen out/CrestBaseline --fail-on-unused-args)
+
+if [[ -n "${CCACHE_EXTRAFILES:-}" ]]; then
+  # Clang's -MMD omits system headers. Key the experimental cache to the
+  # exact SDK and frozen sources that every participating runner uses.
+  {
+    xcodebuild -version
+    xcrun --sdk macosx --show-sdk-build-version
+    sw_vers -buildVersion
+    shasum -a 256 "$root/src/out/CrestBaseline/args.gn"
+    git rev-parse HEAD:CrestEngines/Chromium/source.lock.json
+    git rev-parse HEAD:CrestEngines/Chromium/host-inputs.json
+  } > "$CCACHE_EXTRAFILES"
+fi
