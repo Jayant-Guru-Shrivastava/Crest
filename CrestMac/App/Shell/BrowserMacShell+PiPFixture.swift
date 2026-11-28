@@ -164,10 +164,11 @@ extension BrowserMacShell {
             var failures=0
             var checkedEdge=false, checkedBackgroundDrag=false
             let cases = ProcessInfo.processInfo.environment["CREST_PIP_EXISTING_SPACE_ONLY"] == "1"
-                ? ["swipe"] : ["tab", "app", "desktop", "tab", "app", "desktop", "swipe"]
+                ? ["swipe", "fullscreen-source"] : ["tab", "app", "desktop", "tab", "app", "desktop", "swipe", "fullscreen-source"]
             for mode in cases {
                 var other: NSRunningApplication?
                 var soughtFromPanel = false
+                var sourceEnteredFullScreen = false
                 do {
                     if mode == "swipe" {
                         preferences.automaticallyEntersPictureInPicture = false
@@ -176,27 +177,44 @@ extension BrowserMacShell {
                         try await prepareSource()
                         other = try await companion("Fullscreen")
                         try await until("Created a real destination Space before the swipe-equivalent test") { !window.isOnActiveSpace }
+                    } else if mode == "fullscreen-source" {
+                        preferences.automaticallyEntersPictureInPicture = false
+                        preferences.floatsVideoOnAppSwitch = false
+                        preferences.floatsVideoOnDesktopSwitch = false
+                        try await prepareSource()
+                        other = try await companion("Other")
+                        try await until("An ordinary destination desktop is available") { !NSApp.isActive && window.isOnActiveSpace }
+                        try await prepareSource()
+                        if !window.styleMask.contains(.fullScreen) {
+                            window.toggleFullScreen(nil)
+                            sourceEnteredFullScreen = true
+                        }
+                        try await until("Crest itself was full screen on its own desktop before departure") {
+                            guard window.isOnActiveSpace, window.styleMask.contains(.fullScreen), let display=window.screen else {return false}
+                            return abs(window.frame.width - display.frame.width) < 2
+                        }
                     }
                     try await prepareSource()
-                    if mode == "desktop" || mode == "swipe" {
+                    if mode == "desktop" || mode == "swipe" || mode == "fullscreen-source" {
                         _ = await command(page, "document.querySelector('video').controls = false; return true;")
                         guard await flag("!document.querySelector('video').controls") else { throw FixtureFailure.missingPage }
                         log("The desktop test uses a muted autoplay preview with no native control bar")
                     }
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
-                    preferences.floatsVideoOnDesktopSwitch = mode == "desktop" || mode == "swipe"
+                    preferences.floatsVideoOnDesktopSwitch = mode == "desktop" || mode == "swipe" || mode == "fullscreen-source"
                     if mode == "tab" {
                         _ = context.browser.openNewTab(url:base.appendingPathComponent("blank"))
                         try await until("Another browser tab is selected") {context.pages.activeTabID != tab}
-                    } else if mode == "swipe", let other {
+                    } else if mode == "swipe" || mode == "fullscreen-source", let other {
                         // Use Mission Control's normal desktop shortcut from the
                         // test browser. On a runner without keyboard-posting access,
                         // select the already-existing full-screen Space through AppKit.
+                        let arrow: CGKeyCode = mode == "fullscreen-source" ? 123 : 124
                         if CGPreflightPostEventAccess(), NSApp.isActive, window.isKeyWindow,
                             let src=CGEventSource(stateID:.combinedSessionState),
-                            let down=CGEvent(keyboardEventSource:src,virtualKey:124,keyDown:true),
-                            let up=CGEvent(keyboardEventSource:src,virtualKey:124,keyDown:false) {
+                            let down=CGEvent(keyboardEventSource:src,virtualKey:arrow,keyDown:true),
+                            let up=CGEvent(keyboardEventSource:src,virtualKey:arrow,keyDown:false) {
                             down.flags = .maskControl; up.flags = .maskControl
                             down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap)
                             for _ in 0..<20 where window.isOnActiveSpace { try await Task.sleep(for:.milliseconds(100)) }
@@ -205,7 +223,7 @@ extension BrowserMacShell {
                             _ = other.activate(options:[])
                             log("AppKit selected the pre-existing destination Space")
                         } else {
-                            log("Mission Control's Control–Right shortcut moved to an existing desktop")
+                            log("Mission Control's Control–" + (arrow == 123 ? "Left" : "Right") + " shortcut moved to an existing desktop")
                         }
                         try await until("The unchanged Chromium tab is now on an inactive macOS Space") {
                             !window.isOnActiveSpace && context.pages.activeTabID == tab
@@ -224,7 +242,7 @@ extension BrowserMacShell {
                     if mode != "tab" {
                         try await verifyPinch(mode)
                         guard context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
-                        if mode != "swipe" {
+                        if mode != "swipe" && mode != "fullscreen-source" {
                             guard !NSApp.isActive else { throw FixtureFailure.missingWindow }
                             log("The destination app stayed in front; the source tab stayed selected")
                         }
@@ -248,6 +266,11 @@ extension BrowserMacShell {
                         }
                     }
                 } catch {failures+=1;log("FAIL redock: \(error)")}
+                if sourceEnteredFullScreen && window.styleMask.contains(.fullScreen) {
+                    window.toggleFullScreen(nil)
+                    do { try await until("Crest left its disposable full-screen test Space") { !window.styleMask.contains(.fullScreen) } }
+                    catch { failures+=1; log("FAIL fullscreen cleanup: \(error)") }
+                }
                 try await Task.sleep(for:.seconds(2))
             }
             do {
