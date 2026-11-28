@@ -73,12 +73,34 @@ enum BrowserPictureInPictureScript {
           };
           const isActive = video => document.pictureInPictureElement === video
             || video.webkitPresentationMode === 'picture-in-picture';
+          // A trailer may play twice, with a larger blurred copy behind the
+          // foreground player. Only break the usual ranking for overlapping
+          // copies of the same media in the same document or shadow root.
+          const frontmostCopy = candidates => {
+            let best = candidates[0];
+            for (const other of candidates.slice(1)) {
+              const video = best.video, copy = other.video;
+              const media = video.srcObject || video.currentSrc;
+              if (!media || media !== (copy.srcObject || copy.currentSrc)
+                  || video.getRootNode() !== copy.getRootNode()) continue;
+              const a = video.getBoundingClientRect(), b = copy.getBoundingClientRect();
+              const left = Math.max(a.left, b.left, 0), right = Math.min(a.right, b.right, innerWidth);
+              const top = Math.max(a.top, b.top, 0), bottom = Math.min(a.bottom, b.bottom, innerHeight);
+              if (left >= right || top >= bottom) continue;
+              const stack = video.getRootNode().elementsFromPoint?.((left + right) / 2, (top + bottom) / 2) || [];
+              const index = stack.indexOf(copy);
+              if (index >= 0 && index < stack.indexOf(video)) best = other;
+            }
+            return best;
+          };
           const snapshot = () => {
             flushDiscovery();
             const found = videos();
-            const candidates = found.map(candidate).filter(item => item.eligible)
+            const candidates = found.map(video => ({ video, ...candidate(video) })).filter(item => item.eligible)
               .sort((a, b) => b.score - a.score);
-            return { kind: 'state', ...candidates[0], eligible: candidates.length > 0,
+            const best = frontmostCopy(candidates);
+            const selection = best ? { videoID: best.videoID, score: best.score } : {};
+            return { kind: 'state', ...selection, eligible: !!best,
               active: found.some(isActive) };
           };
           const publish = (refreshFrames = false) => {
