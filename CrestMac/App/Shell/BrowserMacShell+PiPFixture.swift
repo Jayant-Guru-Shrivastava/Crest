@@ -163,22 +163,53 @@ extension BrowserMacShell {
             }
             var failures=0
             var checkedEdge=false, checkedBackgroundDrag=false
-            for mode in ["tab", "app", "desktop", "tab", "app", "desktop"] {
+            let cases = ProcessInfo.processInfo.environment["CREST_PIP_EXISTING_SPACE_ONLY"] == "1"
+                ? ["swipe"] : ["tab", "app", "desktop", "tab", "app", "desktop", "swipe"]
+            for mode in cases {
                 var other: NSRunningApplication?
                 var soughtFromPanel = false
                 do {
+                    if mode == "swipe" {
+                        preferences.automaticallyEntersPictureInPicture = false
+                        preferences.floatsVideoOnAppSwitch = false
+                        preferences.floatsVideoOnDesktopSwitch = false
+                        try await prepareSource()
+                        other = try await companion("Fullscreen")
+                        try await until("Created a real destination Space before the swipe-equivalent test") { !window.isOnActiveSpace }
+                    }
                     try await prepareSource()
-                    if mode == "desktop" {
+                    if mode == "desktop" || mode == "swipe" {
                         _ = await command(page, "document.querySelector('video').controls = false; return true;")
                         guard await flag("!document.querySelector('video').controls") else { throw FixtureFailure.missingPage }
                         log("The desktop test uses a muted autoplay preview with no native control bar")
                     }
                     preferences.automaticallyEntersPictureInPicture = mode == "tab"
                     preferences.floatsVideoOnAppSwitch = mode == "app"
-                    preferences.floatsVideoOnDesktopSwitch = mode == "desktop"
+                    preferences.floatsVideoOnDesktopSwitch = mode == "desktop" || mode == "swipe"
                     if mode == "tab" {
                         _ = context.browser.openNewTab(url:base.appendingPathComponent("blank"))
                         try await until("Another browser tab is selected") {context.pages.activeTabID != tab}
+                    } else if mode == "swipe", let other {
+                        // Use Mission Control's normal desktop shortcut from the
+                        // test browser. On a runner without keyboard-posting access,
+                        // select the already-existing full-screen Space through AppKit.
+                        if CGPreflightPostEventAccess(), NSApp.isActive, window.isKeyWindow,
+                            let src=CGEventSource(stateID:.combinedSessionState),
+                            let down=CGEvent(keyboardEventSource:src,virtualKey:124,keyDown:true),
+                            let up=CGEvent(keyboardEventSource:src,virtualKey:124,keyDown:false) {
+                            down.flags = .maskControl; up.flags = .maskControl
+                            down.post(tap:.cghidEventTap);up.post(tap:.cghidEventTap)
+                            for _ in 0..<20 where window.isOnActiveSpace { try await Task.sleep(for:.milliseconds(100)) }
+                        }
+                        if window.isOnActiveSpace {
+                            _ = other.activate(options:[])
+                            log("AppKit selected the pre-existing destination Space")
+                        } else {
+                            log("Mission Control's Control–Right shortcut moved to an existing desktop")
+                        }
+                        try await until("The unchanged Chromium tab is now on an inactive macOS Space") {
+                            !window.isOnActiveSpace && context.pages.activeTabID == tab
+                        }
                     } else {
                         other = try await companion(mode == "app" ? "Other" : "Fullscreen")
                         try await until(mode + " changed actual window visibility") {
@@ -192,8 +223,11 @@ extension BrowserMacShell {
                     if mode == "app", !checkedBackgroundDrag || NSScreen.screens.count>1 { try await checkPanelGesture(resize:false); checkedBackgroundDrag=true }
                     if mode != "tab" {
                         try await verifyPinch(mode)
-                        guard !NSApp.isActive, context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
-                        log("The destination app stayed in front; the source tab stayed selected")
+                        guard context.pages.activeTabID == tab else { throw FixtureFailure.missingWindow }
+                        if mode != "swipe" {
+                            guard !NSApp.isActive else { throw FixtureFailure.missingWindow }
+                            log("The destination app stayed in front; the source tab stayed selected")
+                        }
                     }
                 } catch {
                     failures += 1
