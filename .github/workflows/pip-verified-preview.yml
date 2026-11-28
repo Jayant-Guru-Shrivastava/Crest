@@ -134,5 +134,7 @@ jobs:
             ${{ runner.temp }}/pip/floating-player.png
             ${{ runner.temp }}/pip/streaming/trace.txt
             ${{ runner.temp }}/pip/streaming/events.jsonl
+            ${{ runner.temp }}/pip/streaming/frames/pixels.json
+            ${{ runner.temp }}/pip/streaming/frames/frame-*.png
           retention-days: 1
           if-no-files-found: ignore

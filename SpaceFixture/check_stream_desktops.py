@@ -22,10 +22,21 @@ try:
         if (stream / "port").is_file():
             break
         time.sleep(0.1)
-    with (stream / "browser.log").open("w") as log:
-        result = subprocess.run([root / "Crest PiP Browser.app/Contents/MacOS/Chromium", "--crest-control-plane",
-                                 "--user-data-dir=" + str(stream / "profile"), "--use-mock-keychain", "--no-first-run"],
-                                stdout=log, stderr=subprocess.STDOUT, env=env, timeout=300)
+    window_tool = stream/"panel-windows"
+    subprocess.run(["xcrun","swiftc","-swift-version","6","SpaceFixture/PanelWindows.swift","-o",window_tool],check=True)
+    with (stream / "browser.log").open("w") as log, subprocess.Popen(
+        [root / "Crest PiP Browser.app/Contents/MacOS/Chromium", "--crest-control-plane",
+         "--user-data-dir=" + str(stream / "profile"), "--use-mock-keychain", "--no-first-run"],
+        stdout=log, stderr=subprocess.STDOUT, env=env
+    ) as browser:
+        observer=subprocess.Popen([sys.executable,"SpaceFixture/observe_panel_frames.py",str(browser.pid),stream/"frames",window_tool])
+        try:
+            browser_code=browser.wait(timeout=300)
+        finally:
+            if browser.poll() is None:browser.terminate()
+            try:observer.wait(timeout=12)
+            except subprocess.TimeoutExpired:observer.terminate();observer.wait(timeout=5)
+        if observer.returncode:raise SystemExit("Native panel image comparison failed")
 finally:
     server.terminate()
     server.wait(timeout=8)
@@ -33,6 +44,6 @@ trace = (stream / "trace.txt").read_text()
 print(trace)
 events = [json.loads(row) for row in (stream / "events.jsonl").read_text().splitlines()]
 assert any(e["event"] == "media-source-ready" and "2 tracks; muted=true" in e["detail"] for e in events)
-assert result.returncode == 0 and all(s in trace for s in ("swipe kept the video moving",
+assert browser_code == 0 and all(s in trace for s in ("swipe kept the video moving",
                                                           "fullscreen-source kept the video moving", "DONE failures=0"))
 print("The original Chromium MediaSource video and its two H.264/AAC buffers kept playing across both desktop departures.")
