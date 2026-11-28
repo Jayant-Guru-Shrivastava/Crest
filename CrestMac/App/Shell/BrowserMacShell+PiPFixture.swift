@@ -41,12 +41,49 @@ extension BrowserMacShell {
             @MainActor func describe() async -> String {
                 await script("return JSON.stringify({title:document.title,urlHost:location.hostname,visible:document.visibilityState,videos:" + players + ".map(v=>({muted:v.muted,time:Math.round(v.currentTime),duration:Math.round(v.duration),playing:!v.paused,allowed:!v.disablePictureInPicture,size:v.videoWidth,rect:Math.round(v.getBoundingClientRect().width)}))});") as? String ?? "No page readback"
             }
+            @MainActor func playingPublicPreview() async -> Bool {
+                await script("return location.hostname==='www.netflix.com' && " + players + ".some(v=>v.muted&&!v.paused&&v.currentTime>0.25&&v.readyState>=2&&!v.disablePictureInPicture&&v.videoWidth>=160);") as? Bool == true
+            }
+            record(page.webKitView == nil ? "Netflix used Chromium" : "Netflix used the built-in WebKit site route with Chromium selected as the browser default")
             do {
-                try await waitFor("Netflix provided a muted, permitted autoplay preview without a click or sign-in", seconds: 45) {
-                    await script("return location.hostname==='www.netflix.com' && " + players + ".some(v=>v.muted&&!v.paused&&v.currentTime>0.25&&v.readyState>=2&&!v.disablePictureInPicture&&v.videoWidth>=160);") as? Bool == true
+                try await waitFor("A public Netflix player loaded", seconds: 45) {
+                    await script("return " + players + ".some(v=>v.videoWidth>=160&&!v.disablePictureInPicture);") as? Bool == true
+                }
+                _ = await script("const v=" + players + ".find(v=>v.getBoundingClientRect().width>160&&!v.disablePictureInPicture);v?.scrollIntoView({block:'center'});return true;")
+                do {
+                    try await waitFor("The public Netflix preview started on its own when visible", seconds: 8, playingPublicPreview)
+                } catch {
+                    let point = await script("""
+                        const play = Array.from(document.querySelectorAll('button,[role=button]')).find(b=>{
+                          const label=(b.getAttribute('aria-label')||b.textContent||'').trim();
+                          const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+                          return /^(play|play trailer|play preview|resume)$/i.test(label) && r.width>0 && r.height>0
+                            && x>=0 && x<innerWidth && y>=0 && y<innerHeight && b.contains(document.elementFromPoint(x,y));
+                        });
+                        if (!play) return null;
+                        const r=play.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,innerWidth,innerHeight];
+                        """) as? [Double]
+                    if let web=page.webKitView, let p=point, p.count==4, p[2]>0, p[3]>0 {
+                        let x=web.bounds.minX+p[0]*web.bounds.width/p[2]
+                        let dy=p[1]*web.bounds.height/p[3]
+                        let local=NSPoint(x:x,y:web.isFlipped ? web.bounds.minY+dy : web.bounds.maxY-dy)
+                        let whereInWindow=web.convert(local,to:nil)
+                        for type: NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
+                            if let event=NSEvent.mouseEvent(with:type,location:whereInWindow,modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,context:nil,eventNumber:0,clickCount:1,pressure:1) {
+                                window.sendEvent(event)
+                            }
+                        }
+                        record("Clicked the public trailer’s visible Play button in the real browser window")
+                    }
+                    if !(await playingPublicPreview()) {
+                        // An explicit media play request tests departure from a playing
+                        // preview on hosts where the site leaves its trailer paused.
+                        let played=await script("const v="+players+".find(v=>v.muted&&!v.disablePictureInPicture&&v.getBoundingClientRect().width>=160);if(!v)return 'unavailable';try{await v.play();return 'started'}catch(e){return e.name};") as? String
+                        record("Explicit ordinary video.play() on the permitted public trailer: "+(played ?? "no result"))
+                    }
+                    try await waitFor("The permitted public Netflix preview is playing after starting it", seconds: 15, playingPublicPreview)
                 }
             } catch { record(await describe()); throw error }
-            record(page.webKitView == nil ? "Netflix used Chromium" : "Netflix used the built-in WebKit site route with Chromium selected as the browser default")
             record(await describe())
             var failures = 0
             for mode in ["tab", "app", "desktop"] {

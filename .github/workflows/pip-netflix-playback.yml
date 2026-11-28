@@ -79,7 +79,7 @@ jobs:
           trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
           print(trace)
           print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
-          if 'DONE failures=' not in trace or 'Netflix provided a muted, permitted autoplay preview' not in trace:
+          if 'DONE failures=' not in trace or 'The Netflix preview kept playing in the panel on desktop' not in trace:
             sys.exit(code or 3)
           sys.exit(code)
           PY
