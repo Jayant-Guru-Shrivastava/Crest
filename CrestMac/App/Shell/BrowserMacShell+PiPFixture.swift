@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 
 extension BrowserMacShell {
     enum FixtureFailure: Error { case missingWindow, missingPage, timeout(String) }
@@ -40,10 +41,12 @@ extension BrowserMacShell {
                 throw FixtureFailure.timeout(label)
             }
             @MainActor func command(_ page: BrowserPage, _ body: String) async -> Any? {
-                guard let channel = page.pageEngine.contentScripting else { return nil }
-                return try? await channel.callAsyncJavaScriptInMainFrame(body,arguments: [:])
+                guard let view = page.webKitView else { return nil }
+                return try? await view.callAsyncJavaScript(body, arguments: [:], in: nil, contentWorld: .page)
             }
+            try context.browser.core.send(SelectDefaultEngine(engine: .webKit))
             let source = try await sourcePage(context, base)
+            log("Crest is using WKWebView with a muted MSE stream, two source buffers and custom pause/audio controls")
             let tab = source.0, page = source.1
             @MainActor func flag(_ expression: String) async -> Bool {
                 await command(page, "return !!(" + expression + ");") as? Bool == true
@@ -51,13 +54,13 @@ extension BrowserMacShell {
             @MainActor func isPlaying() async -> Bool {
                 await flag("document.querySelector('video')?.readyState >= 2 && !document.querySelector('video').paused")
             }
-            @MainActor func isFloating() async -> Bool { await flag("document.pictureInPictureElement === document.querySelector('video')") }
+            @MainActor func isFloating() async -> Bool { await flag("document.pictureInPictureElement === document.querySelector('video') || document.querySelector('video').webkitPresentationMode === 'picture-in-picture'") }
             @MainActor func prepareSource() async throws {
                 context.browser.selectTab(tab)
                 window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps:true)
                 try await until("Source is onscreen and frontmost") { NSApp.isActive && window.isKeyWindow && window.isOnActiveSpace }
                 _ = await command(page, "const v=document.querySelector('video'); if(v) await v.play(); return true;")
-                try await until("Chromium video is playing, muted, and inline") {
+                try await until("WebKit video is playing, muted, and inline") {
                     guard await isPlaying(), await flag("document.querySelector('video').muted") else {return false}
                     return !(await isFloating())
                 }
@@ -65,7 +68,7 @@ extension BrowserMacShell {
             }
             @MainActor func verifyPlayback(_ name: String) async throws {
                 let began = ProcessInfo.processInfo.systemUptime
-                try await until(name + " opened Chromium video PiP") {
+                try await until(name + " opened WebKit video PiP") {
                     guard await isFloating() else {return false}
                     return NSApp.windows.contains {
                         $0 is BrowserPictureInPictureWindow && $0.isVisible && $0.isOnActiveSpace && $0.occlusionState.contains(.visible)
@@ -73,9 +76,9 @@ extension BrowserMacShell {
                 }
                 let observedMilliseconds = Int((ProcessInfo.processInfo.systemUptime - began) * 1000)
                 log("Observed the \(name) player \(observedMilliseconds) ms after the destination was detected (120 ms polling)")
-                let first = await command(page, "return document.pictureInPictureElement.currentTime;") as? Double ?? -100
+                let first = await command(page, "return document.querySelector('video').currentTime;") as? Double ?? -100
                 try await until(name + " kept the video moving in the panel") {
-                    guard let time = await command(page, "return document.pictureInPictureElement?.currentTime;") as? Double
+                    guard let time = await command(page, "return document.querySelector('video')?.currentTime;") as? Double
                     else { return false }
                     return time > first + 0.4
                 }
@@ -225,7 +228,7 @@ extension BrowserMacShell {
                         } else {
                             log("Mission Control's Control–" + (arrow == 123 ? "Left" : "Right") + " shortcut moved to an existing desktop")
                         }
-                        try await until("The unchanged Chromium tab is now on an inactive macOS Space") {
+                        try await until("The unchanged WebKit tab is now on an inactive macOS Space") {
                             !window.isOnActiveSpace && context.pages.activeTabID == tab
                         }
                     } else {
@@ -301,8 +304,8 @@ extension BrowserMacShell {
         guard let tab = context.browser.openNewTab(url:base.appendingPathComponent("video")) else {throw FixtureFailure.missingPage}
         for _ in 0..<120 {
             if context.pages.activeTabID == tab, let page=context.pages.activePage,
-                let engine=page.pageEngine.contentScripting,
-                let ready=try? await engine.callAsyncJavaScriptInMainFrame("return !!document.querySelector('video')?.videoWidth;",arguments:[:]) as? Bool, ready {
+                let view=page.webKitView,
+                let ready=try? await view.callAsyncJavaScript("const v=document.querySelector('video'); return !!(v?.videoWidth && !v.controls && v.muted && v.currentSrc.startsWith('blob:') && v.dataset.streamingPlayer && window.fixtureSource?.sourceBuffers.length === 2);", arguments: [:], in: nil, contentWorld: .page) as? Bool, ready {
                 return (tab,page)
             }
             try await Task.sleep(for:.milliseconds(150))

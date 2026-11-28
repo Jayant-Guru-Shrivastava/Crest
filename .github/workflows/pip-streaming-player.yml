@@ -1,0 +1,108 @@
+name: Check a streaming preview with custom controls on Crest’s WebKit route
+on:
+  push:
+    branches: [test/pip-streaming-player]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  browser:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      HOST_RUN: '46106037674'
+      ENGINE_RUN: ''
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Fetch the native Mac core and Chromium
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          mkdir -p "$fixture/host-zip" "$fixture/engine"
+          gh run download "$HOST_RUN" -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$fixture/host-zip"
+          ditto -x -k "$fixture/host-zip/pip-products.zip" "$fixture"
+          if test -z "$ENGINE_RUN"; then
+            tag="chromium-engine-1287d6f1293f8f1a"
+            asset="Crest-Chromium-Engine-1287d6f1293f8f1a-universal.zip"
+            gh release download "$tag" -R crest-browser/Crest -p "$asset" -p "$asset.sha256" -D "$fixture/engine"
+            (cd "$fixture/engine"; shasum -a 256 -c "$asset.sha256")
+            ditto -x -k "$fixture/engine/$asset" "$fixture/engine"
+          else
+            gh run download "$ENGINE_RUN" -R "$GITHUB_REPOSITORY" -n crest-pip-engine-arm64 -D "$fixture/engine"
+            ditto -x -k "$fixture/engine/crest-pip-arm64.zip" "$fixture/engine"
+          fi
+      - name: Build the test host with Crest’s normal controls and engines
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+          xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
+            CREST_CORE_LIBRARY_DIR="$fixture/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -B2 -A2 'error:' "$RUNNER_TEMP/build.log" | tail -75; exit 1; }
+          ditto "$RUNNER_TEMP/derived/Build/Products/Release/CrestChromiumUI.framework" "$fixture/pip-products/CrestChromiumUI.framework"
+          python3 SpaceFixture/package.py "$fixture"
+      - name: Exercise the real muted MSE video through tabs, apps, and macOS Spaces
+        env:
+          CREST_ISOLATED_SESSION: '1'
+          CREST_USE_IN_MEMORY_CREDENTIALS: '1'
+          CREST_ISOLATED_PERSISTENCE_ID: 'pip-native-desktop-check'
+        run: |
+          set -eu
+          fixture="$RUNNER_TEMP/pip"
+          export CREST_PIP_ACCEPTANCE_DIR="$fixture"
+          xcrun swiftc -swift-version 6 -parse-as-library SpaceFixture/Companion.swift -o "$fixture/companion"
+          for name in Other Fullscreen; do
+            app="$fixture/$name.app/Contents"
+            mkdir -p "$app/MacOS"
+            cp "$fixture/companion" "$app/MacOS/probe"
+            plutil -create xml1 "$app/Info.plist"
+            plutil -insert CFBundleIdentifier -string "local.crest.fixture.$name" "$app/Info.plist"
+            plutil -insert CFBundleName -string "$name" "$app/Info.plist"
+            plutil -insert CFBundleExecutable -string probe "$app/Info.plist"
+            plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+            codesign --force --sign - "$fixture/$name.app"
+          done
+          command -v ffmpeg >/dev/null || brew install ffmpeg
+          bash SpaceFixture/make-mse-tracks.sh "$fixture"
+          cp SpaceFixture/MSEPlayer.mjs "$fixture/server.mjs"
+          node "$fixture/server.mjs" > "$fixture/server.log" 2>&1 &
+          for i in {1..20}; do test -s "$fixture/port" && break; sleep 1; done
+          python3 - "$fixture" <<'PY'
+          import os,pathlib,subprocess,sys
+          p=pathlib.Path(sys.argv[1])
+          with (p/'browser.log').open('w') as stream:
+            try:
+              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=300)
+              code=result.returncode
+            except subprocess.TimeoutExpired: code=124
+          trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
+          print(trace)
+          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line))
+          events=p/'events.jsonl'
+          if events.exists():
+            import json
+            media=[json.loads(line) for line in events.read_text().splitlines()]
+            keep={'playing','pause','visibility','enterpictureinpicture','leavepictureinpicture','seeked'}
+            for item in [m for m in media if m.get('event') in keep][-60:]:
+                print('MEDIA',item.get('at'),item['event'],'t=',round(item['time'],2),'paused=',item['paused'],'visible=',item['visible'],'pip=',item['pip'])
+          if 'DONE failures=' not in trace:
+            print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
+          if 'media-source-ready' not in events.read_text() or 'Crest is using WKWebView' not in trace:sys.exit(3)
+          sys.exit(code)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: webkit-mse-player-evidence
+          path: |
+            ${{ runner.temp }}/pip/trace.txt
+            ${{ runner.temp }}/pip/events.jsonl
+            ${{ runner.temp }}/pip/floating-player.png
+          retention-days: 1
+          if-no-files-found: ignore
