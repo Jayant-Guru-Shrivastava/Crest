@@ -16,7 +16,7 @@ jobs:
         run: |
           python3 -u - <<'PYRUN'
           import json,os,subprocess,time
-          pending={'46108261072':'real tab/app/desktop and pinch','46114523759':'existing desktop and full-screen source'}
+          pending={'46108261072':'real tab/app/desktop and pinch','46121438291':'existing desktop and full-screen source','46121368645':'final production UI','46121375498':'pinch and foreground ownership tests'}
           while pending:
               for n in list(pending):
                   r=subprocess.run(['gh','api',f'repos/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{n}'],capture_output=True,text=True)
@@ -34,9 +34,9 @@ jobs:
     timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
-      HOST_RUN: '46108197865'
+      HOST_RUN: '46121368645'
       ENGINE_RUN: '46097090013'
-      PRIMARY_ACCEPTANCE_RUN: '46108261072'
+      PRIMARY_ACCEPTANCE_RUN: ''
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -53,7 +53,7 @@ jobs:
           ln -s "$f/engine" "$f/production/engine"
           ln -s "$f/pip-products" "$f/production/pip-products"
           python3 SpaceFixture/package.py "$f/production"
-          gh run download 46114523759 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
+          gh run download 46121438291 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
           cp "$f/driver/CrestChromiumUI" "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           chmod +x "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           python3 SpaceFixture/package.py "$f"
@@ -106,6 +106,8 @@ jobs:
             print((p/'browser.log').read_text()[-3000:]);sys.exit(code or 2)
           if os.environ.get('ENGINE_RUN'):sys.exit(code)
           PY
+      - name: Repeat desktop departures with an MSE-backed Chromium player
+        run: python3 SpaceFixture/check_stream_desktops.py "$RUNNER_TEMP/pip"
       - name: Assemble the verified user preview
         id: delivery
         run: python3 SpaceFixture/finish_preview.py "$RUNNER_TEMP/pip"
@@ -130,5 +132,7 @@ jobs:
             ${{ runner.temp }}/pip/trace.txt
             ${{ runner.temp }}/pip/events.jsonl
             ${{ runner.temp }}/pip/floating-player.png
+            ${{ runner.temp }}/pip/streaming/trace.txt
+            ${{ runner.temp }}/pip/streaming/events.jsonl
           retention-days: 1
           if-no-files-found: ignore
