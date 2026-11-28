@@ -6,60 +6,51 @@ permissions:
   actions: read
   contents: read
 jobs:
-  test-host:
-    runs-on: xcode-27
-    timeout-minutes: 40
+  first-wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 325
     env:
       GH_TOKEN: ${{ github.token }}
-      HOMEBREW_NO_AUTO_UPDATE: '1'
+    outputs:
+      ready: ${{ steps.watch.outputs.ready }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Compile the actual AppKit and Chromium integration for the local displays
-        run: |
-          set -eu
-          command -v xcodegen >/dev/null || brew install xcodegen
-          gh run download 46122062942 -R "$GITHUB_REPOSITORY" -n pip-review-products -D "$RUNNER_TEMP/host-core"
-          ditto -x -k "$RUNNER_TEMP/host-core/pip-products.zip" "$RUNNER_TEMP/host-core"
-          xcodegen generate
-          xcodebuild build -project Crest.xcodeproj -scheme CrestChromiumUI -configuration Release \
-            -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/derived" \
-            CREST_CORE_LIBRARY_DIR="$RUNNER_TEMP/host-core/pip-products" ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
-            > "$RUNNER_TEMP/build.log" 2>&1 || { grep -B2 -A3 'error:' "$RUNNER_TEMP/build.log" | tail -70; exit 1; }
-          cp "$RUNNER_TEMP/derived/Build/Products/Release/CrestChromiumUI.framework/CrestChromiumUI" "$RUNNER_TEMP/CrestChromiumUI"
-          shasum -a 256 "$RUNNER_TEMP/CrestChromiumUI"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: display-test-executable
-          path: ${{ runner.temp }}/CrestChromiumUI
-          retention-days: 1
-
-  wait-engine:
+        with: {persist-credentials: false}
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 310
+  second-wait:
+    needs: first-wait
+    if: needs.first-wait.outputs.ready != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      ready: ${{ steps.watch.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - id: watch
+        run: python3 -u SpaceFixture/wait_for_standby.py 325
+  third-wait:
+    needs: [first-wait, second-wait]
+    if: needs.second-wait.result == 'success' && needs.second-wait.outputs.ready != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 345
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Wait for the patched Chromium build
-        run: |
-          set -eu
-          while true; do
-            if current="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/46097090013" --jq '[.status, (.conclusion // "-")]|join(" ")')"; then
-              case "$current" in
-                "completed success") break ;;
-                completed*) echo "$current"; exit 1 ;;
-              esac
-            fi
-            sleep 50
-          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {persist-credentials: false}
+      - run: python3 -u SpaceFixture/wait_for_standby.py 335 --final
   browser:
-    needs: [test-host,wait-engine]
+    needs: [first-wait, second-wait, third-wait]
+    if: always() && needs.first-wait.result == 'success' && (needs.first-wait.outputs.ready == 'true' || needs.second-wait.outputs.ready == 'true' || needs.third-wait.result == 'success')
     runs-on: xcode-27
     timeout-minutes: 40
     env:
       HOST_RUN: '46106037674'
-      ENGINE_RUN: '46097090013'
+      ENGINE_RUN: '46125182837'
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
@@ -88,7 +79,7 @@ jobs:
           set -eu
           f="$RUNNER_TEMP/pip"
           mkdir -p "$f/driver"
-          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
+          gh run download 46123706909 -R "$GITHUB_REPOSITORY" -n display-test-executable -D "$f/driver"
           cp "$f/driver/CrestChromiumUI" "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           chmod +x "$f/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI"
           python3 SpaceFixture/package.py "$f"
