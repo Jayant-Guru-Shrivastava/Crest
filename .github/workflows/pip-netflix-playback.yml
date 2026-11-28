@@ -68,26 +68,17 @@ jobs:
             plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
             codesign --force --sign - "$fixture/$name.app"
           done
-          python3 - "$fixture" <<'PY'
-          import os,pathlib,subprocess,sys
-          p=pathlib.Path(sys.argv[1])
-          with (p/'browser.log').open('w') as stream:
-            try:
-              result=subprocess.run([p/'Crest PiP Browser.app/Contents/MacOS/Chromium','--crest-control-plane','--user-data-dir='+str(p/'chrome-profile'),'--use-mock-keychain','--no-first-run'],stdout=stream,stderr=subprocess.STDOUT,timeout=300)
-              code=result.returncode
-            except subprocess.TimeoutExpired: code=124
-          trace=(p/'trace.txt').read_text() if (p/'trace.txt').exists() else ''
-          print(trace)
-          print('\n'.join(line for line in (p/'browser.log').read_text().splitlines() if 'PIP_TRACE' in line or 'NETFLIX_TRACE' in line))
-          if 'DONE failures=' not in trace or 'The Netflix preview kept playing in the panel on desktop' not in trace:
-            sys.exit(code or 3)
-          sys.exit(code)
-          PY
+          python3 -u SpaceFixture/independent_public_trials.py "$fixture"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: public-netflix-test-host
+          path: ${{ runner.temp }}/pip/pip-products/CrestChromiumUI.framework/Versions/A/CrestChromiumUI
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: public-netflix-playback-evidence
           path: |
-            ${{ runner.temp }}/pip/trace.txt
+            ${{ runner.temp }}/pip/public-*/trace.txt
           retention-days: 1
           if-no-files-found: ignore

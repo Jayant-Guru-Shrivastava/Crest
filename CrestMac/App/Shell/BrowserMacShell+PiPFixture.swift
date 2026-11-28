@@ -102,7 +102,9 @@ extension BrowserMacShell {
                 return true;
                 """)
             var failures = 0
-            for mode in ["tab", "app", "desktop", "manual-before-tab"] {
+            let trial = ProcessInfo.processInfo.environment["CREST_PUBLIC_NETFLIX_TRIAL"]
+            let modes = trial.map { [$0] } ?? ["tab", "app", "desktop", "manual-before-tab"]
+            for mode in modes {
                 var helper: NSRunningApplication?
                 do {
                     context.browser.selectTab(tab)
