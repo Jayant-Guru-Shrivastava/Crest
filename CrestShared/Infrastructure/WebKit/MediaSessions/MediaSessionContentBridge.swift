@@ -577,8 +577,8 @@ enum BrowserMediaPlayerPolicyScript {
                 if (acceptsPreview) {
                   if (video.id && buttons.filter(button =>
                       button.getAttribute('aria-controls')?.split(/\s+/).includes(video.id)).length >= 2) return true;
-                  if (labels.some((label, index) => /\bpause\b/i.test(label) && labels.some((other, j) =>
-                      j !== index && /\b(mute|unmute|volume)\b/i.test(other)))) return true;
+                  if (labels.some((label, index) => /\b(play|pause|replay)\b/i.test(label) && labels.some((other, j) =>
+                      j !== index && /\b(mute|unmute|volume)\b|\b(sound|audio)\s+(on|off)\b/i.test(other)))) return true;
                 }
               }
             }
